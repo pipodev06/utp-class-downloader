@@ -681,6 +681,15 @@ def cargar_cache(ruta: Path) -> tuple[str, list[dict]] | None:
         return None
 
 
+def faltan(curso: dict) -> tuple[int | None, int | None]:
+    """(materiales, clases) que faltan bajar del curso; (None, None) si aún no se revisó el disco.
+    Las grabaciones que Zoom ya borró (.skip) no cuentan como faltantes."""
+    d = curso.get("disco")
+    if not d:
+        return None, None
+    return (len(curso["materiales"]) - d["materiales_ok"], len(curso["videos"]) - d["videos_ok"] - d["videos_no_disp"])
+
+
 def estado_en_disco(base_dir: str, curso: dict) -> dict:
     """Compara archivo por archivo lo esperado del curso con lo que hay en disco.
     'videos_no_disp' = grabaciones marcadas .skip (Zoom ya las borró)."""

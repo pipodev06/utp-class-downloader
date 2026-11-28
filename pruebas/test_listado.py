@@ -2,7 +2,10 @@
 
 from datetime import datetime, timedelta
 
+import pytest
+
 import migrar_carpetas
+import panel_tareas
 import scrape
 
 CURSO = {"nombre": "Cálculo", "courseId": "c1", "sectionId": "s1", "periodo": "2026-II"}
@@ -109,3 +112,24 @@ def test_contar_pendientes_separa_las_de_fecha_pasada_de_las_urgentes():
         tarea("2026-11-28 23:59:00", "DELIVERED"),
     ]
     assert scrape.contar_pendientes(tareas, ahora) == {"pendientes": 4, "urgentes": 1, "pasadas": 1}
+
+
+def test_faltan_no_cuenta_las_grabaciones_que_zoom_borro():
+    curso = {"materiales": [1, 2, 3], "videos": [1, 2, 3]}
+    assert scrape.faltan(curso) == (None, None)
+    curso["disco"] = {"materiales_ok": 1, "videos_ok": 1, "videos_no_disp": 1}
+    assert scrape.faltan(curso) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    "vence, texto",
+    [
+        (datetime.max, "sin fecha"),
+        (datetime(2026, 11, 27, 11, 0), "vencida"),
+        (datetime(2026, 11, 27, 23, 59), "hoy"),
+        (datetime(2026, 11, 28, 1, 0), "mañana"),
+        (datetime(2026, 12, 8, 23, 59), "en 11 días"),
+    ],
+)
+def test_tiempo_restante(vence, texto):
+    assert panel_tareas.tiempo_restante(vence, datetime(2026, 11, 27, 12, 0)) == texto
