@@ -133,3 +133,18 @@ def test_faltan_no_cuenta_las_grabaciones_que_zoom_borro():
 )
 def test_tiempo_restante(vence, texto):
     assert panel_tareas.tiempo_restante(vence, datetime(2026, 11, 27, 12, 0)) == texto
+
+
+@pytest.mark.parametrize(
+    "metadata, esperado",
+    [
+        ({"activityId": "act"}, "/content/cont/homework/act"),
+        ({}, "/content/cont/homework/cont"),
+        ({"activityId": None}, "/content/cont/homework/cont"),
+    ],
+)
+def test_el_enlace_de_una_tarea_termina_en_el_id_de_la_actividad(metadata, esperado):
+    tarea = {"type": "HOMEWORK", "contentId": "cont", "themeId": "th", "metadata": metadata}
+    [resultado] = scrape.extraer_tareas([tarea], CURSO)
+    assert resultado["url"].endswith(esperado)
+    assert resultado["id"] == "cont"  # la identidad (tareas nuevas) no cambia

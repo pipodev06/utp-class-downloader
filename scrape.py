@@ -492,6 +492,9 @@ def extraer_tareas(items: list[dict], curso: dict) -> list[dict]:
         if tipo not in TIPOS_TAREA or (tipo == "FORUM" and not meta.get("isQualified")):
             continue
         semana = item.get("_week") or 0
+        # el último tramo del enlace es el id de la actividad: en muchos cursos no coincide con el del
+        # contenido y el portal responde "Tuvimos un problema al cargar la página"
+        actividad = meta.get("activityId") or item.get("contentId")
         tareas.append(
             {
                 "id": item.get("contentId") or "",
@@ -505,7 +508,7 @@ def extraer_tareas(items: list[dict], curso: dict) -> list[dict]:
                 "url": (
                     f"{BASE_URL}/student/courses/{curso['courseId']}/section/{curso['sectionId']}"
                     f"/learnv2/week/{semana}/unit/{curso['sectionId']}/theme/{item.get('themeId')}"
-                    f"/content/{item.get('contentId')}/{tipo.lower()}/{item.get('contentId')}"
+                    f"/content/{item.get('contentId')}/{tipo.lower()}/{actividad}"
                 ),
             }
         )
