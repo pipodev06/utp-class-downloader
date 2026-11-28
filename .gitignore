@@ -8,6 +8,7 @@ sesion/
 
 # entorno virtual Python
 venv/
+.venv/
 
 # carpeta de materiales descargados
 descargas/
