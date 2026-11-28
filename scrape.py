@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -16,7 +17,6 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import requests
-import requests.adapters
 from playwright.sync_api import sync_playwright
 
 import auth
@@ -165,9 +165,21 @@ def sesion_api(sesion_dir: str, log=print) -> tuple[str, requests.Session]:
         )
     http = requests.Session()
     http.headers.update(headers)
-    adaptador = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=PARALELO_API * 2)
-    http.mount("https://", adaptador)
     return student_id, http
+
+
+def sesiones_por_hilo(cabeceras=None):
+    """Devuelve una función que da la Session del hilo que la llama (requests no garantiza que
+    una Session se pueda compartir entre hilos)."""
+    local = threading.local()
+
+    def sesion() -> requests.Session:
+        if not hasattr(local, "http"):
+            local.http = requests.Session()
+            local.http.headers.update(cabeceras or {})
+        return local.http
+
+    return sesion
 
 
 def api_get(url: str, http: requests.Session):
@@ -522,8 +534,9 @@ def listar_todo(
     por_clave = {clave_curso(c): c for c in previos or []}
     total = len(cursos)
     resultado = []
+    por_hilo = sesiones_por_hilo(http.headers)
     with ThreadPoolExecutor(PARALELO_API) as pool:
-        for i, entrada in enumerate(pool.map(lambda c: _armar_entrada(c, http), cursos), start=1):
+        for i, entrada in enumerate(pool.map(lambda c: _armar_entrada(c, por_hilo()), cursos), start=1):
             if entrada["error"]:
                 previo = por_clave.get(clave_curso(entrada))
                 log(

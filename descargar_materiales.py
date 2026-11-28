@@ -11,16 +11,40 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import requests
-import requests.adapters
 
-from scrape import DETENIDA, carpeta_curso, descargado, escribir_indice_youtube, marcar_de_internet, ruta_archivo
+from scrape import (
+    DETENIDA,
+    carpeta_curso,
+    descargado,
+    escribir_indice_youtube,
+    marcar_de_internet,
+    ruta_archivo,
+    sesiones_por_hilo,
+)
+
+
+ESPERAS_REINTENTO = (2, 8)  # segundos antes de cada reintento: máximo 3 intentos por archivo
+_CODIGOS_TEMPORALES = {429, 500, 502, 503, 504}
+_FALLOS_TEMPORALES = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 
 
 def _descargar_archivo(http: requests.Session, url: str, destino: Path, cancelar: threading.Event) -> str | None:
-    """Baja a .part y renombra al final: un corte a medias no deja un archivo "completo" falso.
+    """Descarga con reintentos ante fallos temporales (saturación de S3, cortes de red).
     Devuelve None si salió bien, DETENIDA si se canceló, o el mensaje de error."""
+    for espera in (*ESPERAS_REINTENTO, None):
+        error, temporal = _intentar(http, url, destino, cancelar)
+        if not temporal or espera is None:
+            break
+        if cancelar.wait(espera):  # Detener también corta la espera
+            return DETENIDA
+    return error
+
+
+def _intentar(http: requests.Session, url: str, destino: Path, cancelar: threading.Event) -> tuple[str | None, bool]:
+    """Un intento: (error o None, ¿vale la pena reintentar?).
+    Baja a .part y renombra al final: un corte a medias no deja un archivo "completo" falso."""
     if cancelar.is_set():
-        return DETENIDA
+        return DETENIDA, False
     parcial = destino.with_name(destino.name + ".part")
     try:
         with http.get(url, stream=True, timeout=300) as res:
@@ -33,19 +57,20 @@ def _descargar_archivo(http: requests.Session, url: str, destino: Path, cancelar
                     f.write(chunk)
         if cancelar.is_set():
             parcial.unlink(missing_ok=True)
-            return DETENIDA
+            return DETENIDA, False
         parcial.replace(destino)
         marcar_de_internet(destino, url)
-        return None
+        return None, False
     except requests.HTTPError as e:  # solo el código: str(e) trae la URL (puede ir firmada)
         _borrar(parcial)
-        return f"HTTP {e.response.status_code}"
+        codigo = e.response.status_code
+        return f"HTTP {codigo}", codigo in _CODIGOS_TEMPORALES
     except requests.RequestException as e:
         _borrar(parcial)
-        return type(e).__name__
+        return type(e).__name__, isinstance(e, _FALLOS_TEMPORALES)
     except (OSError, ValueError) as e:
         _borrar(parcial)
-        return str(e)
+        return str(e), False
 
 
 def _borrar(parcial: Path):
@@ -77,14 +102,14 @@ def descargar_materiales(
     total = len(pendientes)
     log("SUCCESS", "#22c55e", f"{total} archivo(s) por bajar de {len(cursos)} curso(s)")
 
-    http = requests.Session()
-    http.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=workers * 2))
+    por_hilo = sesiones_por_hilo()
+
+    def bajar(url: str, destino: Path) -> str | None:
+        return _descargar_archivo(por_hilo(), url, destino, cancelar)
+
     ok = fail = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futuros = {
-            pool.submit(_descargar_archivo, http, url, destino, cancelar): (nombre, destino)
-            for nombre, url, destino in pendientes
-        }
+        futuros = {pool.submit(bajar, url, destino): (nombre, destino) for nombre, url, destino in pendientes}
         for i, fut in enumerate(as_completed(futuros), start=1):
             nombre, destino = futuros[fut]
             try:
