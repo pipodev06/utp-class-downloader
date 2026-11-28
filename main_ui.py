@@ -1356,15 +1356,16 @@ class VentanaPrincipal(QMainWindow):
         ahora = datetime.now()
 
         tareas = [t for c in self._todos_cursos if periodo in ("Todos", c["periodo"]) for t in c["tareas"]]
-        pendientes = [t for t in tareas if t["estado"] == "NOT_DELIVERED"]
-        urgentes = [t for t in pendientes if (scrape.fecha_portal(t["vence"]) - ahora).total_seconds() < 48 * 3600]
+        cuenta = scrape.contar_pendientes(tareas, ahora)
         nuevas = [t for t in tareas if scrape.es_nueva(t)]
-        self.tabs.setTabText(1, f"Tareas ({len(pendientes)})" if pendientes else "Tareas")
+        self.tabs.setTabText(1, f"Tareas ({cuenta['pendientes']})" if cuenta["pendientes"] else "Tareas")
 
         partes = [f"{len(nuevas)} nuevas"] if nuevas else []
-        partes.append(f"{len(pendientes)} pendientes")
-        if urgentes:
-            partes.append(f"{len(urgentes)} vencen en menos de 48 h")
+        partes.append(f"{cuenta['pendientes']} pendientes")
+        if cuenta["urgentes"]:
+            partes.append(f"{cuenta['urgentes']} vencen en menos de 48 h")
+        if cuenta["pasadas"]:
+            partes.append(f"{cuenta['pasadas']} pendientes con fecha pasada")
         vencidas = sum(t["estado"] == "OUT_OF_DATE" for t in tareas)
         if vencidas:
             partes.append(f"{vencidas} vencidas sin entregar")

@@ -586,6 +586,25 @@ def fecha_portal(texto: str) -> datetime:
         return datetime.max
 
 
+HORAS_URGENTE = 48
+
+
+def es_urgente(tarea: dict, ahora: datetime) -> bool:
+    """Pendiente que vence dentro de las próximas 48 h (si la fecha ya pasó, no cuenta)."""
+    restan = fecha_portal(tarea["vence"]) - ahora
+    return tarea["estado"] == "NOT_DELIVERED" and timedelta(0) <= restan < timedelta(hours=HORAS_URGENTE)
+
+
+def contar_pendientes(tareas: list[dict], ahora: datetime) -> dict:
+    """{'pendientes', 'urgentes', 'pasadas'}: 'pasadas' = siguen pendientes con la fecha ya vencida."""
+    pendientes = [t for t in tareas if t["estado"] == "NOT_DELIVERED"]
+    return {
+        "pendientes": len(pendientes),
+        "urgentes": sum(es_urgente(t, ahora) for t in pendientes),
+        "pasadas": sum(fecha_portal(t["vence"]) < ahora for t in pendientes),
+    }
+
+
 VERSION_CACHE = 2  # subir si cambia la forma de las entradas: la caché vieja se ignora
 # v2: 'archivo' pasó a ser ruta relativa al curso ('Semana 05/...') en materiales y videos
 

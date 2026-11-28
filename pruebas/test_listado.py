@@ -93,3 +93,19 @@ def test_migrar_carpetas_mueve_sin_perder_versiones_distintas(tmp_path):
     assert (carpeta / "Semana 05" / "a (otra versión).pdf").read_bytes() == b"viejo distinto"
     assert (carpeta / "Semana 03" / "clase.mp4").exists()
     assert not (carpeta / "archivos").exists()
+
+
+def test_contar_pendientes_separa_las_de_fecha_pasada_de_las_urgentes():
+    ahora = datetime(2026, 11, 27, 12, 0)
+
+    def tarea(vence, estado="NOT_DELIVERED"):
+        return {"estado": estado, "vence": vence}
+
+    tareas = [
+        tarea("2026-11-09 23:59:00"),  # fecha pasada
+        tarea("2026-11-28 23:59:00"),  # urgente
+        tarea("2026-12-08 23:59:00"),
+        tarea(""),
+        tarea("2026-11-28 23:59:00", "DELIVERED"),
+    ]
+    assert scrape.contar_pendientes(tareas, ahora) == {"pendientes": 4, "urgentes": 1, "pasadas": 1}
