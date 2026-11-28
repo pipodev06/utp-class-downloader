@@ -13,7 +13,7 @@ from pathlib import Path
 import requests
 import requests.adapters
 
-from scrape import DETENIDA, carpeta_curso, descargado, escribir_indice_youtube, marcar_de_internet
+from scrape import DETENIDA, carpeta_curso, descargado, escribir_indice_youtube, marcar_de_internet, ruta_archivo
 
 
 def _descargar_archivo(http: requests.Session, url: str, destino: Path, cancelar: threading.Event) -> str | None:
@@ -70,7 +70,7 @@ def descargar_materiales(
         if escribir_indice_youtube(carpeta, curso["nombre"], curso.get("youtube") or []):
             log("INFO", "gray", f"{curso['nombre']}: youtube.html con {len(curso['youtube'])} video(s)")
         for m in curso["materiales"]:
-            destino = carpeta / m["archivo"]  # 'Semana 05/Práctica.pdf'
+            destino = ruta_archivo(carpeta, m["archivo"])  # 'Semana 05/Práctica.pdf'
             if not descargado(destino):
                 pendientes.append((curso["nombre"], m["url"], destino))
 

@@ -1,5 +1,8 @@
 """Nombres en disco: lo que aquí cambie provoca re-descargas o rutas inválidas."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
 import scrape
@@ -94,3 +97,25 @@ def test_url_permitida_solo_https_y_host_exacto(url, permitida):
 def test_carpeta_curso_no_escapa_de_la_base(tmp_path):
     curso = {"periodo": "2026-II", "nombre": "../.."}
     assert scrape.carpeta_curso(str(tmp_path), curso).resolve().is_relative_to(tmp_path.resolve())
+
+
+def test_ruta_larga_permite_escribir_rutas_de_mas_de_260_caracteres(tmp_path):
+    carpeta = tmp_path / ("a" * 120) / ("b" * 120)
+    destino = scrape.ruta_archivo(carpeta, "Semana 01/archivo.pdf")
+
+    destino.parent.mkdir(parents=True)
+    destino.write_bytes(b"x")
+
+    assert scrape.descargado(destino)
+    if sys.platform == "win32":
+        assert str(destino).startswith("\\\\?\\")
+
+
+def test_ruta_corta_no_cambia(tmp_path):
+    assert scrape.ruta_archivo(tmp_path, "General/a.pdf") == tmp_path / "General" / "a.pdf"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="prefijo propio de Windows")
+def test_ruta_larga_en_carpeta_de_red_usa_prefijo_unc():
+    destino = scrape.ruta_archivo(Path("//servidor/recurso") / ("a" * 250), "b.pdf")
+    assert str(destino).startswith("\\\\?\\UNC\\servidor\\recurso\\")

@@ -6,6 +6,7 @@ Reusa auth.py para el login; el resto está portado de scraper.py original.
 import base64
 import html
 import json
+import os
 import re
 import sys
 import time
@@ -637,10 +638,11 @@ def estado_en_disco(base_dir: str, curso: dict) -> dict:
     'videos_no_disp' = grabaciones marcadas .skip (Zoom ya las borró)."""
     carpeta = carpeta_curso(base_dir, curso)
     return {
-        "materiales_ok": sum(descargado(carpeta / m["archivo"]) for m in curso["materiales"]),
-        "videos_ok": sum(descargado(carpeta / f"{v['archivo']}.mp4") for v in curso["videos"]),
+        "materiales_ok": sum(descargado(ruta_archivo(carpeta, m["archivo"])) for m in curso["materiales"]),
+        "videos_ok": sum(descargado(ruta_archivo(carpeta, f"{v['archivo']}.mp4")) for v in curso["videos"]),
         "videos_no_disp": sum(
-            (carpeta / f"{v['archivo']}.skip").exists() and not descargado(carpeta / f"{v['archivo']}.mp4")
+            ruta_archivo(carpeta, f"{v['archivo']}.skip").exists()
+            and not descargado(ruta_archivo(carpeta, f"{v['archivo']}.mp4"))
             for v in curso["videos"]
         ),
     }
@@ -668,6 +670,23 @@ def marcar_de_internet(ruta: Path, url: str):
             f.write(f"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={origen}\r\n")
     except OSError:
         pass  # disco sin NTFS (USB FAT32): no hay dónde guardar la marca
+
+
+# Windows corta las rutas en 260 caracteres; se deja margen para ".part" y ":Zone.Identifier"
+_LARGO_SEGURO = 240
+
+
+def ruta_archivo(carpeta: Path, relativa: str) -> Path:
+    """<carpeta>/<relativa>. En Windows, si queda demasiado larga lleva el prefijo de rutas largas."""
+    ruta = carpeta / relativa
+    if sys.platform != "win32":
+        return ruta
+    absoluta = os.path.abspath(ruta)
+    if len(absoluta) < _LARGO_SEGURO or absoluta.startswith("\\\\?\\"):
+        return ruta
+    if absoluta.startswith("\\\\"):  # carpeta de red
+        return Path("\\\\?\\UNC\\" + absoluta[2:])
+    return Path("\\\\?\\" + absoluta)
 
 
 def carpeta_curso(base_dir: str, curso: dict) -> Path:

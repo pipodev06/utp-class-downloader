@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import TimeoutError as PwTimeout, sync_playwright
 
 import auth
-from scrape import DETENIDA, carpeta_curso, descargado, marcar_de_internet, sesion_api
+from scrape import DETENIDA, carpeta_curso, descargado, marcar_de_internet, ruta_archivo, sesion_api
 
 ERRORES_ZOOM = [
     "esta grabación no existe",
@@ -236,7 +236,7 @@ def descargar_zoom(
     for curso in cursos:
         carpeta = carpeta_curso(base_dir, curso)
         for g in curso["videos"]:
-            destino = carpeta / f"{g['archivo']}.mp4"
+            destino = ruta_archivo(carpeta, f"{g['archivo']}.mp4")
             if descargado(destino) or destino.with_suffix(".skip").exists():
                 ya += 1
                 continue
