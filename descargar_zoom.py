@@ -102,7 +102,7 @@ def exportar_sesion(sesion_dir: str, url_prueba: str, log=print) -> dict:
             ctx.close()
 
 
-ESPERA_PAGINA = 15  # s máximos para que aparezca el botón de descarga o un aviso
+ESPERA_PAGINA = 60  # s máximos para que aparezca el botón de descarga o un aviso
 ESPERA_INICIO = 180  # s para que empiece la descarga tras el clic (una vez iniciada no hay límite)
 ESPERA_REINTENTO = 5  # s antes del segundo intento
 MAX_FALLOS_CON_REINTENTO = 3  # corridas fallidas tras las cuales se intenta una sola vez
