@@ -247,6 +247,38 @@ def _nombre_unico(base: str, usados: dict) -> str:
     return base if usados[clave] == 1 else f"{base} ({usados[clave]})"
 
 
+_RE_SUFIJO_REPETIDO = re.compile(r" \(\d+\)(?=(\.\w{1,5})?$)")
+
+
+def _sin_sufijo(archivo: str) -> str:
+    return _RE_SUFIJO_REPETIDO.sub("", archivo).casefold()
+
+
+def _nombres_estables(candidatos: list[tuple], previos: list[dict] | None) -> list[str]:
+    """Nombre en disco de cada candidato (url, base, armar), en el orden de la API;
+    armar(nombre) da la ruta relativa. Una URL que ya estaba en 'previos' conserva su nombre
+    (salvo que cambie su título o semana), así el sufijo ' (2)' no depende del orden.
+    La URL se compara sin la consulta, que puede llevar una firma temporal."""
+    anteriores = {p["url"].split("?")[0]: p["archivo"] for p in previos or []}
+    nombres: list = [None] * len(candidatos)
+    ocupados: set = set()
+    for i, (url, base, armar) in enumerate(candidatos):
+        previo = anteriores.get(url.split("?")[0])
+        if previo and previo.casefold() not in ocupados and _sin_sufijo(previo) == _sin_sufijo(armar(base)):
+            nombres[i] = previo
+            ocupados.add(previo.casefold())
+    usados: dict = {}
+    for i, (_url, base, armar) in enumerate(candidatos):
+        if nombres[i] is not None:
+            continue
+        nombre = armar(_nombre_unico(base, usados))
+        while nombre.casefold() in ocupados:
+            nombre = armar(_nombre_unico(base, usados))
+        nombres[i] = nombre
+        ocupados.add(nombre.casefold())
+    return nombres
+
+
 # solo se descarga por https y desde los servidores de la UTP (S3) y Zoom
 _HOSTS_ARCHIVOS = (".amazonaws.com",)
 _HOSTS_ZOOM = (".zoom.us",)
@@ -330,12 +362,16 @@ def _incrustados(item: dict) -> list[tuple[str, str]]:
     return resultado
 
 
-def materiales_descargables(items: list[dict]) -> list[dict]:
+def materiales_descargables(items: list[dict], previos: list[dict] | None = None) -> list[dict]:
     """Archivos descargables del curso: [{archivo, url}]. Única fuente del nombre en disco.
     Incluye los archivos sueltos (FILE) y los enlazados dentro de las lecturas; cada URL una sola vez."""
-    resultado = []
-    usados: dict = {}
+    candidatos = []  # (url, base, armar) para _nombres_estables
     vistos: set = set()
+
+    def agregar(url: str, semana: int, titulo: str, ext: str):
+        base = sanitizar(f"S{semana:02d}_{titulo}")
+        candidatos.append((url, base, lambda nombre: _ruta_material(semana, nombre, ext)))
+
     # 1ª pasada: archivos sueltos (nombres históricos, no deben cambiar)
     for item in items:
         tipo = (item.get("type") or "").upper()
@@ -354,9 +390,7 @@ def materiales_descargables(items: list[dict]) -> list[dict]:
             continue
         vistos.add(url)
         titulo = item.get("title") or item.get("name") or "archivo"
-        semana = item.get("_week") or 0
-        base = _nombre_unico(sanitizar(f"S{semana:02d}_{titulo}"), usados)
-        resultado.append({"archivo": _ruta_material(semana, base, ext or ".bin"), "url": url})
+        agregar(url, item.get("_week") or 0, titulo, ext or ".bin")
 
     # 2ª pasada: archivos enlazados dentro de las lecturas (si no salieron ya como sueltos)
     for item in items:
@@ -368,10 +402,9 @@ def materiales_descargables(items: list[dict]) -> list[dict]:
                 continue
             vistos.add(url)
             ext = Path(unquote(url.split("?")[0])).suffix.lower()
-            semana = item.get("_week") or 0
-            base = _nombre_unico(sanitizar(f"S{semana:02d}_{titulo} - {original}"), usados)
-            resultado.append({"archivo": _ruta_material(semana, base, ext), "url": url})
-    return resultado
+            agregar(url, item.get("_week") or 0, f"{titulo} - {original}", ext)
+    nombres = _nombres_estables(candidatos, previos)
+    return [{"archivo": nombre, "url": url} for nombre, (url, _base, _armar) in zip(nombres, candidatos, strict=True)]
 
 
 def enlaces_youtube(items: list[dict]) -> list[dict]:
@@ -425,26 +458,25 @@ def escribir_indice_youtube(carpeta: Path, nombre_curso: str, enlaces: list[dict
     return True
 
 
-def grabaciones(zoom: list[dict]) -> list[dict]:
+def grabaciones(zoom: list[dict], previos: list[dict] | None = None) -> list[dict]:
     """Grabaciones con URL: [{titulo, archivo ('Semana NN/<nombre>', sin extensión), url}].
     Varias clases comparten título (ej. 'CURSO - 19591'), por eso el nombre se desambigua
     (por curso, igual que antes: el nombre de archivo no cambió, solo la carpeta)."""
-    resultado = []
-    usados: dict = {}
+    titulos, candidatos = [], []
     for clase in zoom:
         url = clase.get("playUrl") or ""
         if not url_permitida(url, _HOSTS_ZOOM):
             continue
         titulo = clase.get("title") or "sin_titulo"
         semana = semana_de_texto(clase.get("weekNumber")) or semana_de_texto(titulo)
-        resultado.append(
-            {
-                "titulo": titulo,
-                "archivo": f"{carpeta_semana(semana)}/{_nombre_unico(sanitizar(titulo), usados)}",
-                "url": url,
-            }
-        )
-    return resultado
+        carpeta = carpeta_semana(semana)
+        titulos.append(titulo)
+        candidatos.append((url, sanitizar(titulo), lambda nombre, carpeta=carpeta: f"{carpeta}/{nombre}"))
+    nombres = _nombres_estables(candidatos, previos)
+    return [
+        {"titulo": titulo, "archivo": nombre, "url": url}
+        for titulo, nombre, (url, _base, _armar) in zip(titulos, nombres, candidatos, strict=True)
+    ]
 
 
 TIPOS_TAREA = {"HOMEWORK": "Tarea", "EVALUATION": "Evaluación", "FORUM": "Foro"}
@@ -485,9 +517,10 @@ def clave_curso(curso: dict) -> str:
     return f"{curso['courseId']}/{curso['sectionId']}"
 
 
-def _armar_entrada(curso: dict, http: requests.Session) -> dict:
+def _armar_entrada(curso: dict, http: requests.Session, previo: dict | None = None) -> dict:
     """Una entrada por curso con TODO lo necesario para descargar sin volver a consultar la API.
     Un curso con datos raros queda con error=True en vez de tumbar todo el listado."""
+    previo = previo or {}
     base = {
         "nombre": curso["nombre"],
         "periodo": resolver_ciclo(curso["periodo"]),
@@ -499,8 +532,8 @@ def _armar_entrada(curso: dict, http: requests.Session) -> dict:
         zoom = obtener_zoom(curso["courseId"], curso["sectionId"], http)
         return {
             **base,
-            "materiales": materiales_descargables(items or []),  # [{archivo, url}]
-            "videos": grabaciones(zoom or []),  # [{titulo, archivo, url}]
+            "materiales": materiales_descargables(items or [], previo.get("materiales")),  # [{archivo, url}]
+            "videos": grabaciones(zoom or [], previo.get("videos")),  # [{titulo, archivo, url}]
             "youtube": enlaces_youtube(items or []),
             "tareas": extraer_tareas(items or [], curso),
             "error": items is None or zoom is None,
@@ -536,7 +569,9 @@ def listar_todo(
     resultado = []
     por_hilo = sesiones_por_hilo(http.headers)
     with ThreadPoolExecutor(PARALELO_API) as pool:
-        for i, entrada in enumerate(pool.map(lambda c: _armar_entrada(c, por_hilo()), cursos), start=1):
+        for i, entrada in enumerate(
+            pool.map(lambda c: _armar_entrada(c, por_hilo(), por_clave.get(clave_curso(c))), cursos), start=1
+        ):
             if entrada["error"]:
                 previo = por_clave.get(clave_curso(entrada))
                 log(
