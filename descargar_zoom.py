@@ -1,15 +1,18 @@
 """
 Descarga real de grabaciones Zoom a partir de lo que ya listó scrape.listar_todo.
-Exporta la sesión de Playwright y descarga cada grabación en paralelo (headless) a:
+Exporta la sesión de Playwright y descarga las grabaciones en paralelo (un solo navegador headless) a:
   BASE_DIR/<ciclo>/<curso>/Semana NN/<grabación>.mp4
 Portado de zoom_download.py del proyecto original.
 """
 
+import asyncio
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
+from pathlib import Path
 from urllib.parse import urlparse
 
+from playwright.async_api import async_playwright
 from playwright.sync_api import TimeoutError as PwTimeout, sync_playwright
 
 import auth
@@ -99,123 +102,216 @@ def exportar_sesion(sesion_dir: str, url_prueba: str, log=print) -> dict:
             ctx.close()
 
 
-def _descargar_uno(rec: dict, storage_state: dict, cancelar: threading.Event) -> tuple[str, str]:
-    """Una grabación → (estado, mensaje), estado en ok / omitida / fallo / detenida.
-    Si se cancela no se marca .fail: queda pendiente para la próxima corrida.
-    (Una descarga ya iniciada termina: Playwright la guarda de una sola vez.)"""
+ESPERA_PAGINA = 15  # s máximos para que aparezca el botón de descarga o un aviso
+ESPERA_INICIO = 180  # s para que empiece la descarga tras el clic (una vez iniciada no hay límite)
+ESPERA_REINTENTO = 5  # s antes del segundo intento
+MAX_FALLOS_CON_REINTENTO = 3  # corridas fallidas tras las cuales se intenta una sola vez
+
+_SELECTORES_DESCARGA = (
+    "a[download]",
+    "[data-testid='download-btn']",
+    ".recording-download-btn",
+    "button[aria-label*='Download']",
+)
+
+
+def leer_fallos(marca: Path) -> int:
+    """Corridas en las que la grabación falló, según su archivo .fail (0 si no existe)."""
+    try:
+        texto = marca.read_text(encoding="utf-8").strip()
+    except OSError:
+        return 0
+    return int(texto) if texto.isdigit() else 1  # las marcas antiguas están vacías
+
+
+def intentos_permitidos(fallos: int) -> int:
+    """Intentos dentro de una corrida. La grabación nunca se abandona (Zoom la borra pronto),
+    pero la que ya falló varias veces no vuelve a gastar tiempo reintentando."""
+    return 1 if fallos >= MAX_FALLOS_CON_REINTENTO else 2
+
+
+class _Navegador:
+    """Un solo Chromium para todas las grabaciones; se vuelve a abrir si se cae."""
+
+    def __init__(self, playwright):
+        self._playwright = playwright
+        self._navegador = None
+        self._candado = asyncio.Lock()
+
+    async def obtener(self):
+        async with self._candado:
+            if self._navegador is None or not self._navegador.is_connected():
+                self._navegador = await self._playwright.chromium.launch(headless=True)
+            return self._navegador
+
+    async def cerrar(self):
+        if self._navegador is not None:
+            await self._navegador.close()
+
+
+async def _grabacion_borrada(page) -> bool:
+    body = (await page.inner_text("body") or "").lower()
+    return any(err in body for err in ERRORES_ZOOM)
+
+
+async def _buscar_boton(page):
+    for selector in _SELECTORES_DESCARGA:
+        boton = await page.query_selector(selector)
+        if boton and await boton.is_visible():
+            return boton
+    # el botón real dice "Download (182 MB)"; hay otros con "Download" (Download Center,
+    # Download the Zoom app) que sacan de la página, por eso se exige el tamaño entre paréntesis
+    for boton in await page.query_selector_all("a, button"):
+        texto = (await boton.text_content() or "").strip()
+        if _RE_BOTON_DESCARGA.match(texto) and await boton.is_visible():
+            return boton
+    return None
+
+
+async def _esperar_inicio(page, descargas: list, cancelar: threading.Event) -> str:
+    """Pulsa el botón apenas aparece y espera a que empiece la descarga.
+    Devuelve 'descarga', 'borrada', 'detenida' o 'sin_descarga'."""
+    inicio = time.monotonic()
+    pulsado = False
+    while not descargas:
+        if cancelar.is_set():
+            return "detenida"
+        if _pide_login(page):
+            raise ZoomPideLogin()  # sin cookies de Zoom: no tiene sentido esperar ni marcar .fail
+        transcurrido = time.monotonic() - inicio
+        try:
+            if await _grabacion_borrada(page):
+                return "borrada"
+            if not pulsado:
+                boton = await _buscar_boton(page)
+                if boton:
+                    await boton.click(timeout=5000)
+                    pulsado = True
+        except Exception:  # la página está navegando: se vuelve a mirar en la siguiente vuelta
+            pass
+        if transcurrido > (ESPERA_INICIO if pulsado else ESPERA_PAGINA):
+            return "sin_descarga"
+        await asyncio.sleep(0.5)
+    return "descarga"
+
+
+async def _guardar(descarga, parcial: Path, cancelar: threading.Event) -> bool:
+    """Guarda la descarga en 'parcial'. False si se pulsó Detener (la descarga se corta)."""
+    tarea = asyncio.ensure_future(descarga.save_as(str(parcial)))
+    while not tarea.done():
+        if cancelar.is_set():
+            await descarga.cancel()
+            await asyncio.gather(tarea, return_exceptions=True)
+            return False
+        await asyncio.wait({tarea}, timeout=0.5)
+    tarea.result()  # propaga el error si la descarga falló
+    return True
+
+
+async def _intentar(navegador: _Navegador, rec: dict, storage_state: dict, cancelar: threading.Event):
+    """Un intento de descarga → (estado, mensaje), estado en ok / omitida / fallo / detenida."""
     titulo = rec["titulo"]
-    play_url = rec["grabacion"]
+    destino = rec["destino"]
+    parcial = destino.with_name(destino.name + ".part")
+    ctx = None
+    try:
+        ctx = await (await navegador.obtener()).new_context(
+            storage_state=storage_state,
+            accept_downloads=True,
+            viewport={"width": 1024, "height": 768},
+        )
+        descargas: list = []
+        ctx.on("download", lambda d: descargas.append(d))  # un método nativo no sirve aquí
+        page = await ctx.new_page()
+        await page.goto(rec["grabacion"], wait_until="domcontentloaded", timeout=40000)
+        resultado = await _esperar_inicio(page, descargas, cancelar)
+        if resultado == "borrada":
+            destino.with_suffix(".skip").touch()
+            destino.with_suffix(".fail").unlink(missing_ok=True)
+            return "omitida", f"ya no existe en Zoom: {titulo[:50]}"
+        if resultado == "sin_descarga":
+            return "fallo", f"no descargó: {titulo[:55]}"
+        if resultado == "detenida" or not await _guardar(descargas[0], parcial, cancelar):
+            return "detenida", DETENIDA
+        parcial.replace(destino)  # desde .part: un corte no deja un .mp4 truncado como "completo"
+    except ZoomPideLogin:
+        raise
+    except Exception as e:
+        return "fallo", f"no descargó: {titulo[:55]} — {repr(e)[:120]}"
+    finally:
+        if ctx is not None:
+            try:
+                await ctx.close()
+            except Exception:
+                pass
+        parcial.unlink(missing_ok=True)
+
+    if not descargado(destino):
+        return "fallo", f"descarga vacía: {titulo[:55]}"
+    destino.with_suffix(".fail").unlink(missing_ok=True)
+    marcar_de_internet(destino, rec["grabacion"])
+    mb = destino.stat().st_size / 1024 / 1024
+    return "ok", f"{titulo[:55]} ({mb:.0f} MB)"
+
+
+async def _descargar_uno(navegador: _Navegador, rec: dict, storage_state: dict, cancelar: threading.Event):
+    """Una grabación con sus reintentos. Si se cancela no se marca .fail: queda pendiente."""
     if cancelar.is_set():
         return "detenida", DETENIDA
 
     destino = rec["destino"]  # <curso>/Semana NN/<nombre>.mp4
     destino.parent.mkdir(parents=True, exist_ok=True)
-    marca_skip = destino.with_suffix(".skip")
     marca_fail = destino.with_suffix(".fail")
+    fallos = leer_fallos(marca_fail)
+    intentos = intentos_permitidos(fallos)
 
-    if descargado(destino):
-        return "ok", f"[ya existe] {titulo[:55]}"
-    if marca_skip.exists():
-        return "omitida", f"[no existe en Zoom] {titulo[:50]}"
+    for intento in range(1, intentos + 1):
+        estado, mensaje = await _intentar(navegador, rec, storage_state, cancelar)
+        if estado != "fallo":
+            return estado, mensaje
+        if intento < intentos:
+            await asyncio.sleep(ESPERA_REINTENTO)
+            if cancelar.is_set():
+                return "detenida", DETENIDA
 
-    parcial = destino.with_name(destino.name + ".part")
-    resultado = {"ok": False, "error": ""}
+    marca_fail.write_text(str(fallos + 1), encoding="utf-8")
+    return "fallo", mensaje + (f" (ya falló en {fallos + 1} corridas)" if fallos else "")
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(
-            storage_state=storage_state,
-            accept_downloads=True,
-            viewport={"width": 1024, "height": 768},
-        )
-        page = ctx.new_page()
 
-        def on_dl(dl):
-            if not resultado["ok"]:
-                try:
-                    dl.save_as(str(parcial))  # a .part: un corte no deja un .mp4 truncado como "completo"
-                    parcial.replace(destino)
-                    resultado["ok"] = True
-                except Exception as e:
-                    resultado["error"] = repr(e)
+async def _descargar_todas(pendientes, storage_state, workers, log, progreso, cancelar) -> tuple[dict, bool]:
+    """(cuenta por estado, ¿Zoom pidió iniciar sesión?)."""
+    cuenta = {"ok": 0, "omitida": 0, "fallo": 0, "detenida": 0}
+    pide_login = False
+    cupo = asyncio.Semaphore(workers)
 
-        ctx.on("download", on_dl)
+    async with async_playwright() as p:
+        navegador = _Navegador(p)
+
+        async def con_cupo(rec):
+            async with cupo:
+                return await _descargar_uno(navegador, rec, storage_state, cancelar)
 
         try:
-            page.goto(play_url, wait_until="domcontentloaded", timeout=40000)
-            page.wait_for_timeout(3000)
-
-            if _pide_login(page):
-                raise ZoomPideLogin()  # sin cookies de Zoom: no tiene sentido esperar ni marcar .fail
-
-            body = (page.inner_text("body") or "").lower()
-            for err in ERRORES_ZOOM:
-                if err in body:
-                    marca_skip.touch()
-                    marca_fail.unlink(missing_ok=True)
-                    return "omitida", f"ya no existe en Zoom: {titulo[:50]}"
-
-            clicked = False
-            for sel in [
-                "a[download]",
-                "[data-testid='download-btn']",
-                ".recording-download-btn",
-                "button[aria-label*='Download']",
-            ]:
+            tareas = [asyncio.ensure_future(con_cupo(r)) for r in pendientes]
+            for procesados, siguiente in enumerate(asyncio.as_completed(tareas), start=1):
                 try:
-                    btn = page.query_selector(sel)
-                    if btn and btn.is_visible():
-                        btn.click(timeout=5000)
-                        clicked = True
-                        break
-                except Exception:
-                    continue
-
-            if not clicked:
-                # el botón real dice "Download (182 MB)"; hay otros con "Download" (Download Center,
-                # Download the Zoom app) que sacan de la página, por eso se exige el tamaño entre paréntesis
-                for btn in page.query_selector_all("a, button"):
-                    try:
-                        txt = (btn.text_content() or "").strip()
-                        if _RE_BOTON_DESCARGA.match(txt) and btn.is_visible():
-                            btn.click(timeout=5000)
-                            break
-                    except Exception:
-                        continue
-
-            for i in range(600):
-                if resultado["ok"]:
-                    break
-                if cancelar.is_set():
-                    return "detenida", DETENIDA
-                if i % 5 == 0:
-                    body = (page.inner_text("body") or "").lower()
-                    for err in ERRORES_ZOOM:
-                        if err in body:
-                            marca_skip.touch()
-                            marca_fail.unlink(missing_ok=True)
-                            return "omitida", f"ya no existe en Zoom: {titulo[:50]}"
-                page.wait_for_timeout(1000)
-
-        except ZoomPideLogin:
-            raise
-        except Exception as e:
-            resultado["error"] = resultado["error"] or repr(e)
+                    estado, msg = await siguiente
+                    cuenta[estado] += 1
+                    if estado == "ok":
+                        log("SUCCESS", "#22c55e", msg)
+                    elif estado != "detenida":
+                        log("WARN", "#f59e0b", msg)
+                except ZoomPideLogin:
+                    if not pide_login:  # se corta todo: las demás grabaciones darían lo mismo
+                        pide_login = True
+                        cancelar.set()
+                except Exception as e:
+                    cuenta["fallo"] += 1
+                    log("WARN", "#f59e0b", f"excepción: {e}")
+                progreso(procesados, len(pendientes))
         finally:
-            try:
-                ctx.close()
-                browser.close()
-            except Exception:
-                pass
-
-    parcial.unlink(missing_ok=True)
-    if descargado(destino):
-        marca_fail.unlink(missing_ok=True)
-        marcar_de_internet(destino, play_url)
-        mb = destino.stat().st_size / 1024 / 1024
-        return "ok", f"{titulo[:55]} ({mb:.0f} MB)"
-    marca_fail.touch()
-    return "fallo", f"no descargó: {titulo[:55]}" + (f" — {resultado['error'][:120]}" if resultado["error"] else "")
+            await navegador.cerrar()
+    return cuenta, pide_login
 
 
 def descargar_zoom(
@@ -228,7 +324,7 @@ def descargar_zoom(
     cancelar: threading.Event | None = None,
 ) -> dict:
     """Descarga las grabaciones de 'cursos' (entradas de scrape.listar_todo, sin re-consultar la API).
-    Solo lanza navegador para las que faltan: las ya bajadas o marcadas .skip se saltan antes."""
+    Solo lanza el navegador si falta alguna: las ya bajadas o marcadas .skip se saltan antes."""
     cancelar = cancelar or threading.Event()
 
     pendientes = []
@@ -256,28 +352,7 @@ def descargar_zoom(
         log("WARN", "#f59e0b", f"Zoom: {e}")
         return {"ok": 0, "fail": 0, "zoom_login": True}
 
-    cuenta = {"ok": 0, "omitida": 0, "fallo": 0, "detenida": 0}
-    procesados = 0
-    pide_login = False
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futuros = [pool.submit(_descargar_uno, r, storage, cancelar) for r in pendientes]
-        for fut in as_completed(futuros):
-            procesados += 1
-            try:
-                estado, msg = fut.result()
-                cuenta[estado] += 1
-                if estado == "ok":
-                    log("SUCCESS", "#22c55e", msg)
-                elif estado != "detenida":
-                    log("WARN", "#f59e0b", msg)
-            except ZoomPideLogin:
-                if not pide_login:  # se corta todo: las demás grabaciones darían lo mismo
-                    pide_login = True
-                    cancelar.set()
-            except Exception as e:
-                cuenta["fallo"] += 1
-                log("WARN", "#f59e0b", f"excepción: {e}")
-            progreso(procesados, total)
+    cuenta, pide_login = asyncio.run(_descargar_todas(pendientes, storage, workers, log, progreso, cancelar))
 
     resumen = {"ok": cuenta["ok"], "fail": cuenta["fallo"]}
     if pide_login:
