@@ -82,42 +82,53 @@ EXT_OK = {
 
 
 def obtener_token(sesion_dir: str, log=print) -> tuple[str, str, dict]:
-    capturado = {}
-
-    with sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(user_data_dir=sesion_dir, headless=False)
-        page = context.pages[0] if context.pages else context.new_page()
-
-        def on_request(req):
-            if "api-pao.utpxpedition.com" in req.url and not capturado.get("token"):
-                cabecera = req.headers.get("authorization", "")
-                if cabecera.startswith("Bearer "):
-                    capturado["token"] = cabecera.split(" ", 1)[1]
-                    capturado["headers"] = dict(req.headers)
-
-        page.on("request", on_request)
-        log("INFO", "gray", "Navegando al portal...")
-        auth.navegar(page, f"{BASE_URL}/student/courses")
-        page.wait_for_timeout(2000)
-
-        if not capturado.get("token"):
-            page.reload()
-            page.wait_for_timeout(3000)
-
-        for _ in range(30):
-            if capturado.get("token"):
-                break
-            page.wait_for_timeout(500)
-
-        context.close()
+    """Inicia sesión en el portal con Chromium oculto y captura el Bearer que manda a la API.
+    Si oculto no lo consigue (p. ej. el portal pide un paso extra), reintenta con la ventana visible."""
+    capturado = _capturar_token(sesion_dir, log, visible=False)
+    if not capturado.get("token"):
+        log("WARN", "El inicio de sesión oculto no terminó — se abre el navegador para completarlo")
+        capturado = _capturar_token(sesion_dir, log, visible=True)
 
     token = capturado.get("token", "")
     if not token:
         raise RuntimeError("No se capturó el token — verifica que el portal carga correctamente")
 
     student_id = _claims(token).get("sub", "")
-    log("SUCCESS", "#22c55e", f"Sesión iniciada y guardada — Student ID: {student_id}")
+    log("SUCCESS", f"Sesión iniciada y guardada — Student ID: {student_id}")
     return token, student_id, capturado.get("headers", {})
+
+
+def _capturar_token(sesion_dir: str, log, visible: bool) -> dict:
+    capturado: dict = {}
+    with sync_playwright() as p:
+        context = auth.abrir_contexto(p, sesion_dir, visible=visible)
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+
+            def on_request(req):
+                if "api-pao.utpxpedition.com" in req.url and not capturado.get("token"):
+                    cabecera = req.headers.get("authorization", "")
+                    if cabecera.startswith("Bearer "):
+                        capturado["token"] = cabecera.split(" ", 1)[1]
+                        capturado["headers"] = dict(req.headers)
+
+            page.on("request", on_request)
+            log("INFO", "Iniciando sesión en el portal...")
+            auth.navegar(page, f"{BASE_URL}/student/courses")
+            # visible: tiempo para que la persona complete lo que pida el portal
+            for intento in range(240 if visible else 30):
+                if capturado.get("token"):
+                    break
+                if intento == 4:
+                    page.reload()
+                page.wait_for_timeout(500)
+        except RuntimeError:
+            if visible:
+                raise
+            log("WARN", "El formulario de login no respondió como se esperaba")
+        finally:
+            context.close()
+    return capturado
 
 
 def _claims(token: str) -> dict:
@@ -150,12 +161,12 @@ def invalidar_token(sesion_dir: str):
 
 def sesion_api(sesion_dir: str, log=print) -> tuple[str, requests.Session]:
     """(student_id, Session HTTP con el Bearer). Reutiliza el token guardado si sigue vigente;
-    si no, abre Chromium, se loguea y guarda el nuevo."""
+    si no, inicia sesión (Chromium oculto) y guarda el nuevo."""
     if token_vigente(sesion_dir):
         datos = json.loads(_ruta_token(sesion_dir).read_text(encoding="utf-8"))
         headers, student_id = datos["headers"], datos["student_id"]
         hasta = time.strftime("%d/%m %H:%M", time.localtime(datos["exp"]))
-        log("INFO", "gray", f"Sesión reutilizada (vigente hasta {hasta}) — sin abrir el navegador")
+        log("INFO", f"Sesión reutilizada (vigente hasta {hasta}) — sin abrir el navegador")
     else:
         token, student_id, headers = obtener_token(sesion_dir, log=log)
         Path(sesion_dir).mkdir(exist_ok=True)
@@ -298,8 +309,8 @@ def carpeta_semana(semana: int) -> str:
 
 def _ruta_material(semana: int, base_con_prefijo: str, ext: str) -> str:
     """'S05_Práctica (2)' → 'Semana 05/Práctica (2).pdf'.
-    Es el nombre histórico (con prefijo, ya recortado a 120) sin 'S05_': así cada archivo
-    descargado con el esquema viejo (archivos/S05_...) tiene un único destino al migrar."""
+    Es el nombre histórico (con prefijo, ya recortado a 120) sin 'S05_': no cambiarlo, o los
+    archivos ya descargados se volverían a bajar con otro nombre."""
     return f"{carpeta_semana(semana)}/{base_con_prefijo[4:].strip()}{ext}"
 
 
@@ -557,7 +568,7 @@ def listar_todo(
     Llama curso_listo(curso) apenas cada uno está listo, para pintarlo en vivo."""
     student_id, http = sesion_api(sesion_dir, log=log)
 
-    log("INFO", "gray", "Consultando cursos...")
+    log("INFO", "Consultando cursos...")
     cursos = obtener_cursos(student_id, http)
     if not cursos:  # el token guardado pudo ser revocado: un reintento con login nuevo
         invalidar_token(sesion_dir)
@@ -565,7 +576,7 @@ def listar_todo(
         cursos = obtener_cursos(student_id, http)
     if not cursos:
         raise RuntimeError("La API no devolvió cursos — revisa tu conexión o vuelve a intentar")
-    log("SUCCESS", "#22c55e", f"{len(cursos)} cursos encontrados")
+    log("SUCCESS", f"{len(cursos)} cursos encontrados")
 
     por_clave = {clave_curso(c): c for c in previos or []}
     total = len(cursos)
@@ -579,7 +590,6 @@ def listar_todo(
                 previo = por_clave.get(clave_curso(entrada))
                 log(
                     "WARN",
-                    "#f59e0b",
                     f"{entrada['nombre']}: la API falló" + (" — se muestra el último listado" if previo else ""),
                 )
                 # se conserva el error=True: la UI avisa y no da por actualizado ese curso
@@ -587,7 +597,6 @@ def listar_todo(
             resultado.append(entrada)
             log(
                 "INFO",
-                "gray",
                 f"{entrada['nombre']}: {len(entrada['materiales'])} materiales, "
                 f"{len(entrada['videos'])} videos, {len(entrada['tareas'])} tareas",
             )

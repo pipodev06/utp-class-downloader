@@ -5,11 +5,11 @@ import re
 from pathlib import Path
 
 import auth
+from rutas import CONFIG_PATH
 
-# config local (carpeta y nº de descargas en paralelo). La contraseña NUNCA se guarda aquí:
+# config local (carpeta, nº de descargas en paralelo y tema). La contraseña NUNCA se guarda aquí:
 # usuario/clave vienen del .env (UTP_USER/UTP_PASS, que carga auth.py) o se escriben en ⚙.
-CONFIG_PATH = Path(__file__).parent / "config.json"
-CONFIG_GUARDABLE = ("base_dir", "zoom_workers")
+CONFIG_GUARDABLE = ("base_dir", "zoom_workers", "tema")
 
 
 def cargar_config() -> dict:
@@ -18,6 +18,7 @@ def cargar_config() -> dict:
         "utp_pass": auth.UTP_PASS or "",
         "base_dir": str(Path.home() / "Documents" / "utp-class-downloader"),
         "zoom_workers": 4,
+        "tema": "sistema",  # sistema | claro | oscuro
     }
     try:
         guardado = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))

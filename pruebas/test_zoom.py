@@ -75,7 +75,7 @@ def bajar(zoom, tmp_path, *paginas, cancelar=None):
     }
     mensajes = []
     resumen = descargar_zoom.descargar_zoom(
-        "sesion", str(tmp_path), [curso], 2, lambda _n, _c, m: mensajes.append(m), cancelar=cancelar
+        "sesion", str(tmp_path), [curso], 2, lambda _n, m: mensajes.append(m), cancelar=cancelar
     )
     return resumen, scrape.carpeta_curso(str(tmp_path), curso) / "General", mensajes
 

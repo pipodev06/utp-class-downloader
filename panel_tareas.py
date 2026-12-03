@@ -2,15 +2,12 @@
 
 from datetime import datetime
 
-import qtawesome as qta
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
-    QLabel,
-    QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -18,14 +15,14 @@ from PySide6.QtWidgets import (
 )
 
 import scrape
-from comun import fecha_corta
-from estilos import BLUE, GREEN, ORANGE, RED, TEXT_MAIN, TEXT_MUTED
+from comun import boton, etiqueta_secundaria, fecha_corta
+from estilos import C
 
-ESTADOS_TAREA = {  # metadata.status del portal → (etiqueta, color)
-    "NOT_DELIVERED": ("Pendiente", ORANGE),
-    "DELIVERED": ("Entregada", GREEN),
-    "OUT_OF_DATE": ("Vencida", RED),
-    "SCHEDULED": ("Programada", TEXT_MUTED),
+ESTADOS_TAREA = {  # metadata.status del portal → (etiqueta, token de color)
+    "NOT_DELIVERED": ("Pendiente", "aviso"),
+    "DELIVERED": ("Entregada", "exito"),
+    "OUT_OF_DATE": ("Vencida", "error"),
+    "SCHEDULED": ("Programada", "secundario"),
 }
 ORDEN_ESTADO = {"NOT_DELIVERED": 0, "SCHEDULED": 1, "OUT_OF_DATE": 2, "DELIVERED": 3}
 FILTROS_TAREA = {  # texto del combo → estados que muestra (None = todos)
@@ -58,19 +55,17 @@ class PanelTareas(QFrame):
         """obtener_cursos() devuelve el listado vigente (crece mientras se va consultando)."""
         super().__init__()
         self._obtener_cursos = obtener_cursos
-        self.setObjectName("resultadosPanel")
+        self.setObjectName("panel")
         panel_layout = QVBoxLayout(self)
         panel_layout.setContentsMargins(14, 12, 14, 8)
         panel_layout.setSpacing(10)
 
         fila = QHBoxLayout()
-        label_mostrar = QLabel("Mostrar")
-        label_mostrar.setProperty("muted", "true")
+        label_mostrar = etiqueta_secundaria("Mostrar")
         self.filtro_estado = QComboBox()
         self.filtro_estado.addItems(FILTROS_TAREA)
         self.filtro_estado.currentTextChanged.connect(lambda _: self.pintar())
-        label_periodo = QLabel("Periodo")
-        label_periodo.setProperty("muted", "true")
+        label_periodo = etiqueta_secundaria("Periodo")
         self.filtro_periodo = QComboBox()
         self.filtro_periodo.addItem("Todos")
         self.filtro_periodo.currentTextChanged.connect(lambda _: self.pintar())
@@ -80,8 +75,7 @@ class PanelTareas(QFrame):
         fila.addWidget(label_periodo)
         fila.addWidget(self.filtro_periodo)
         fila.addSpacing(12)
-        self.label_resumen = QLabel("Corre Iniciar para ver tus tareas")
-        self.label_resumen.setProperty("muted", "true")
+        self.label_resumen = etiqueta_secundaria("Pulsa Iniciar para ver tus tareas")
         fila.addWidget(self.label_resumen)
         fila.addStretch()
 
@@ -134,15 +128,16 @@ class PanelTareas(QFrame):
             self._agregar_fila(t, ahora)
         if not visibles:
             vacio = QTreeWidgetItem(["", "", "", "Nada que mostrar con este filtro"])
-            vacio.setForeground(3, QColor(TEXT_MUTED))
+            vacio.setForeground(3, QColor(C.secundario))
             self.arbol.addTopLevelItem(vacio)
 
     def _agregar_fila(self, t: dict, ahora: datetime):
         vence = scrape.fecha_portal(t["vence"])
-        etiqueta, color = ESTADOS_TAREA.get(t["estado"], (t["estado"] or "—", TEXT_MUTED))
+        etiqueta, token = ESTADOS_TAREA.get(t["estado"], (t["estado"] or "—", "secundario"))
         # rojo = vencido o vence en menos de 48 h
         if t["estado"] == "NOT_DELIVERED" and (vence < ahora or scrape.es_urgente(t, ahora)):
-            color = RED
+            token = "error"
+        color = getattr(C, token)
 
         texto_vence = vence.strftime("%d/%m %H:%M") if t["vence"] else "—"
         if t["estado"] in ("NOT_DELIVERED", "SCHEDULED"):
@@ -152,25 +147,20 @@ class PanelTareas(QFrame):
         tipo = t["tipo"] + (" ★" if t["calificada"] else "")
         item = QTreeWidgetItem([f"●  {etiqueta}", texto_vence, t["curso"], titulo, tipo, ""])
         item.setForeground(0, QColor(color))
-        item.setForeground(1, QColor(TEXT_MAIN if t["estado"] == "NOT_DELIVERED" else TEXT_MUTED))
-        item.setForeground(2, QColor(TEXT_MUTED))
-        item.setForeground(4, QColor(TEXT_MUTED))
+        item.setForeground(1, QColor(C.texto if t["estado"] == "NOT_DELIVERED" else C.secundario))
+        item.setForeground(2, QColor(C.secundario))
+        item.setForeground(4, QColor(C.secundario))
         item.setToolTip(3, t["titulo"])
         item.setToolTip(4, "★ = calificada" if t["calificada"] else "")
         if scrape.es_nueva(t):  # nueva: título en azul con un rótulo, sin agregar columnas
             item.setText(3, f"Nueva  ·  {titulo}")
-            item.setForeground(3, QColor(BLUE))
+            item.setForeground(3, QColor(C.acento))
             item.setToolTip(3, f"Apareció el {fecha_corta(t['visto'])}\n{t['titulo']}")
         item.setData(0, Qt.ItemDataRole.UserRole, t["url"])
         self.arbol.addTopLevelItem(item)
 
-        btn = QPushButton("Abrir")
-        btn.setObjectName("accionFila")
-        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        btn.setIcon(qta.icon("ph.arrow-square-out", color=TEXT_MAIN))
-        btn.setIconSize(QSize(14, 14))
+        btn = boton("Abrir", icono_ph="ph.arrow-square-out", tip="Abrir en el portal UTP", tam=14)
         btn.setFixedWidth(90)
-        btn.setToolTip("Abrir en el portal UTP")
         btn.clicked.connect(lambda _=False, url=t["url"]: QDesktopServices.openUrl(QUrl(url)))
         contenedor = QWidget()
         fila = QHBoxLayout(contenedor)

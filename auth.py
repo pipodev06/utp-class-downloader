@@ -9,13 +9,32 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-load_dotenv()
+from rutas import ENV_PATH
+
+load_dotenv(ENV_PATH)
 UTP_USER = os.getenv("UTP_USER")
 UTP_PASS = os.getenv("UTP_PASS")
 
 # solo estos servidores pueden recibir la contraseña: se compara el hostname exacto (antes se buscaba
 # "login"/"auth" en cualquier parte de la URL, y cualquier sitio con esa palabra calzaba)
 HOSTS_LOGIN = {"auth.utp.edu.pe", "sso.utp.edu.pe"}
+
+
+def abrir_contexto(p, sesion_dir: str, visible: bool = False):
+    """Chromium persistente sobre sesion_dir. Oculto, se presenta como un Chrome normal: con el
+    agente 'HeadlessChrome' el portal carga pero nunca llama a la API (medido 2026-12-03)."""
+    if visible:
+        return p.chromium.launch_persistent_context(user_data_dir=sesion_dir, headless=False)
+    navegador = p.chromium.launch(headless=True)
+    version = navegador.version
+    navegador.close()
+    agente = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        f"(KHTML, like Gecko) Chrome/{version} Safari/537.36"
+    )
+    return p.chromium.launch_persistent_context(
+        user_data_dir=sesion_dir, headless=True, user_agent=agente, viewport={"width": 1366, "height": 768}
+    )
 
 
 def _host_login(url: str) -> bool:

@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 
 import pytest
 
-import migrar_carpetas
 import panel_tareas
 import scrape
 
@@ -79,23 +78,6 @@ def test_estado_en_disco_ignora_vacios_y_cuenta_no_disponibles(tmp_path):
     (carpeta / "v1.mp4").write_bytes(b"x")
     (carpeta / "v2.skip").touch()
     assert scrape.estado_en_disco(str(tmp_path), curso) == {"materiales_ok": 1, "videos_ok": 1, "videos_no_disp": 1}
-
-
-def test_migrar_carpetas_mueve_sin_perder_versiones_distintas(tmp_path):
-    curso = {**CURSO, "videos": [{"archivo": "Semana 03/clase"}]}
-    carpeta = scrape.carpeta_curso(str(tmp_path), curso)
-    for nombre in ("archivos", "videos", "Semana 05"):
-        (carpeta / nombre).mkdir(parents=True)
-    (carpeta / "Semana 05" / "a.pdf").write_bytes(b"nuevo")
-    (carpeta / "archivos" / "S05_a.pdf").write_bytes(b"viejo distinto")
-    (carpeta / "videos" / "clase.mp4").write_bytes(b"v")
-
-    migrar_carpetas.migrar(str(tmp_path), [curso], log=lambda *a: None)
-
-    assert (carpeta / "Semana 05" / "a.pdf").read_bytes() == b"nuevo"
-    assert (carpeta / "Semana 05" / "a (otra versión).pdf").read_bytes() == b"viejo distinto"
-    assert (carpeta / "Semana 03" / "clase.mp4").exists()
-    assert not (carpeta / "archivos").exists()
 
 
 def test_contar_pendientes_separa_las_de_fecha_pasada_de_las_urgentes():

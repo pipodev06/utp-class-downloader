@@ -54,7 +54,7 @@ def _login_zoom(page, log=print):
     if not auth.UTP_USER or not auth.UTP_PASS:
         raise ZoomPideLogin("Faltan UTP_USER/UTP_PASS para iniciar sesión en Zoom")
     correo = auth.UTP_USER if "@" in auth.UTP_USER else f"{auth.UTP_USER}@utp.edu.pe"
-    log("INFO", "gray", "Iniciando sesión en Zoom (SSO UTP / Microsoft)...")
+    log("INFO", "Iniciando sesión en Zoom (SSO UTP / Microsoft)...")
     page.goto(ZOOM_SSO, wait_until="domcontentloaded", timeout=40000)
     page.get_by_role("button", name="Continue").click()
     page.wait_for_url(lambda u: _host(u) == _HOST_MICROSOFT, timeout=30000)
@@ -71,7 +71,7 @@ def _login_zoom(page, log=print):
     for _ in range(30):
         page.wait_for_timeout(1000)
         if "zoom.us" in page.url and not _pide_login(page):
-            log("SUCCESS", "#22c55e", "Sesión de Zoom iniciada")
+            log("SUCCESS", "Sesión de Zoom iniciada")
             return
         error = page.locator("#passwordError")
         if error.count() and error.is_visible():
@@ -298,16 +298,16 @@ async def _descargar_todas(pendientes, storage_state, workers, log, progreso, ca
                     estado, msg = await siguiente
                     cuenta[estado] += 1
                     if estado == "ok":
-                        log("SUCCESS", "#22c55e", msg)
+                        log("SUCCESS", msg)
                     elif estado != "detenida":
-                        log("WARN", "#f59e0b", msg)
+                        log("WARN", msg)
                 except ZoomPideLogin:
                     if not pide_login:  # se corta todo: las demás grabaciones darían lo mismo
                         pide_login = True
                         cancelar.set()
                 except Exception as e:
                     cuenta["fallo"] += 1
-                    log("WARN", "#f59e0b", f"excepción: {e}")
+                    log("WARN", f"excepción: {e}")
                 progreso(procesados, len(pendientes))
         finally:
             await navegador.cerrar()
@@ -339,17 +339,17 @@ def descargar_zoom(
             pendientes.append({"titulo": g["titulo"], "destino": destino, "grabacion": g["url"]})
 
     total = len(pendientes)
-    log("SUCCESS", "#22c55e", f"{total} grabaciones por bajar ({ya} ya descargadas o no disponibles)")
+    log("SUCCESS", f"{total} grabaciones por bajar ({ya} ya descargadas o no disponibles)")
     if not pendientes:
         return {"ok": 0, "fail": 0}
 
     sesion_api(sesion_dir, log=log)  # asegura sesión UTP vigente (login solo si el token venció)
 
-    log("INFO", "gray", "Comprobando sesión de Zoom...")
+    log("INFO", "Comprobando sesión de Zoom...")
     try:
         storage = exportar_sesion(sesion_dir, pendientes[0]["grabacion"], log)
     except ZoomPideLogin as e:
-        log("WARN", "#f59e0b", f"Zoom: {e}")
+        log("WARN", f"Zoom: {e}")
         return {"ok": 0, "fail": 0, "zoom_login": True}
 
     cuenta, pide_login = asyncio.run(_descargar_todas(pendientes, storage, workers, log, progreso, cancelar))
@@ -358,14 +358,13 @@ def descargar_zoom(
     if pide_login:
         log(
             "WARN",
-            "#f59e0b",
             "Zoom pide iniciar sesión (SSO UTP con Microsoft) — descarga detenida, "
             "no se marcó ninguna grabación como fallida",
         )
         return {**resumen, "zoom_login": True}
     detalle = f"{cuenta['ok']} ok, {cuenta['omitida']} ya no existen en Zoom, {cuenta['fallo']} fallidas"
     if cancelar.is_set():
-        log("WARN", "#f59e0b", f"Descarga Zoom detenida — {detalle}, {cuenta['detenida']} quedan pendientes")
+        log("WARN", f"Descarga Zoom detenida — {detalle}, {cuenta['detenida']} quedan pendientes")
         return {**resumen, "detenido": True}
-    log("SUCCESS", "#22c55e", f"Descarga Zoom completa — {detalle}")
+    log("SUCCESS", f"Descarga Zoom completa — {detalle}")
     return resumen

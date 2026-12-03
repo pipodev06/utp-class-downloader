@@ -93,14 +93,14 @@ def descargar_materiales(
     for curso in cursos:
         carpeta = carpeta_curso(base_dir, curso)
         if escribir_indice_youtube(carpeta, curso["nombre"], curso.get("youtube") or []):
-            log("INFO", "gray", f"{curso['nombre']}: youtube.html con {len(curso['youtube'])} video(s)")
+            log("INFO", f"{curso['nombre']}: youtube.html con {len(curso['youtube'])} video(s)")
         for m in curso["materiales"]:
             destino = ruta_archivo(carpeta, m["archivo"])  # 'Semana 05/Práctica.pdf'
             if not descargado(destino):
                 pendientes.append((curso["nombre"], m["url"], destino))
 
     total = len(pendientes)
-    log("SUCCESS", "#22c55e", f"{total} archivo(s) por bajar de {len(cursos)} curso(s)")
+    log("SUCCESS", f"{total} archivo(s) por bajar de {len(cursos)} curso(s)")
 
     por_hilo = sesiones_por_hilo()
 
@@ -118,14 +118,14 @@ def descargar_materiales(
                 error = f"error inesperado: {e}"
             if error is None:
                 ok += 1
-                log("SUCCESS", "#22c55e", f"{nombre} — {destino.name}")
+                log("SUCCESS", f"{nombre} — {destino.name}")
             elif error != DETENIDA:
                 fail += 1
-                log("WARN", "#f59e0b", f"{destino.name}: {error}")
+                log("WARN", f"{destino.name}: {error}")
             progreso(i, total)
 
     if cancelar.is_set():
-        log("WARN", "#f59e0b", f"Descarga de materiales detenida — {ok} nuevos, {total - ok - fail} sin bajar")
+        log("WARN", f"Descarga de materiales detenida — {ok} nuevos, {total - ok - fail} sin bajar")
         return {"ok": ok, "fail": fail, "detenido": True}
-    log("SUCCESS", "#22c55e", f"Descarga de materiales completa — {ok} nuevos, {fail} fallidos")
+    log("SUCCESS", f"Descarga de materiales completa — {ok} nuevos, {fail} fallidos")
     return {"ok": ok, "fail": fail}

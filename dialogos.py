@@ -1,12 +1,12 @@
-"""Ventanas secundarias: logs y configuración."""
+"""Ventanas secundarias: logs, configuración y la ventana de espera."""
 
 import html
 from pathlib import Path
 
-import qtawesome as qta
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -14,17 +14,16 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
-    QPushButton,
-    QSizePolicy,
-    QSpacerItem,
-    QSpinBox,
+    QProgressBar,
     QTextEdit,
     QVBoxLayout,
+    QWidget,
 )
 
+from comun import boton, etiqueta_secundaria
 from configuracion import resumir_carpeta
-from estilos import BLUE, COLOR_NIVEL, ORANGE, TEXT_MAIN, TEXT_MUTED
+from estilos import OPCIONES_TEMA, C
+from version import VERSION
 
 
 class LogsWindow(QDialog):
@@ -35,22 +34,19 @@ class LogsWindow(QDialog):
 
         layout = QVBoxLayout(self)
         panel = QFrame()
-        panel.setObjectName("logsPanel")
+        panel.setObjectName("panel")
         panel_layout = QVBoxLayout(panel)
-        label = QLabel("Logs")
-        label.setProperty("muted", "true")
         self.texto = QTextEdit()
         self.texto.setObjectName("logs")
         self.texto.setReadOnly(True)
-        panel_layout.addWidget(label)
+        panel_layout.addWidget(etiqueta_secundaria("Logs"))
         panel_layout.addWidget(self.texto)
         layout.addWidget(panel)
 
-    def agregar(self, nivel: str, color: str, mensaje: str):
-        # el color lo decide el nivel (los flujos pasan hex/"gray" sueltos; aquí se unifica a la paleta)
-        tono = COLOR_NIVEL.get(nivel, TEXT_MUTED)
+    def agregar(self, nivel: str, mensaje: str):
         self.texto.append(
-            f'<span style="color:{tono}">[{nivel}]</span> <span style="color:{TEXT_MAIN}">{html.escape(mensaje)}</span>'
+            f'<span style="color:{C.nivel(nivel)}">[{nivel}]</span> '
+            f'<span style="color:{C.texto}">{html.escape(mensaje)}</span>'
         )
 
 
@@ -63,101 +59,67 @@ class ConfiguracionDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.setSpacing(14)
-
-        fila_titulo_dialogo = QHBoxLayout()
-        icono_titulo = QLabel()
-        icono_titulo.setPixmap(qta.icon("ph.gear", color=TEXT_MAIN).pixmap(20, 20))
         titulo = QLabel("Configuración")
         titulo.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        fila_titulo_dialogo.addWidget(icono_titulo)
-        fila_titulo_dialogo.addWidget(titulo)
-        fila_titulo_dialogo.addStretch()
-        layout.addLayout(fila_titulo_dialogo)
+        layout.addWidget(titulo)
 
         form = QFormLayout()
         form.setSpacing(10)
 
-        ALTO_CAMPO = 34
-
         self.utp_user = QLineEdit(valores.get("utp_user", ""))
-        self.utp_user.setPlaceholderText("tu_usuario_aqui")
-        self.utp_user.setFixedHeight(ALTO_CAMPO)
+        self.utp_user.setPlaceholderText("Código de alumno")
 
         fila_pass = QHBoxLayout()
         fila_pass.setSpacing(6)
         self.utp_pass = QLineEdit(valores.get("utp_pass", ""))
-        self.utp_pass.setPlaceholderText("tu_contraseña_aqui")
+        self.utp_pass.setPlaceholderText("Contraseña (no se guarda)")
         self.utp_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        self.utp_pass.setFixedHeight(ALTO_CAMPO)
-        self.btn_ojo = QPushButton()
-        self.btn_ojo.setObjectName("spinBtn")
-        self.btn_ojo.setFixedSize(32, ALTO_CAMPO)
-        self.btn_ojo.setIcon(qta.icon("ph.eye", color=TEXT_MAIN))
-        self.btn_ojo.setIconSize(QSize(16, 16))
-        self.btn_ojo.setCheckable(True)
-        self.btn_ojo.toggled.connect(self._toggle_pass)
+        btn_ojo = boton(tipo="icono", icono_ph="ph.eye", tip="Mostrar u ocultar")
+        btn_ojo.setCheckable(True)
+        btn_ojo.toggled.connect(
+            lambda visible: self.utp_pass.setEchoMode(
+                QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+            )
+        )
         fila_pass.addWidget(self.utp_pass, stretch=1)
-        fila_pass.addWidget(self.btn_ojo)
+        fila_pass.addWidget(btn_ojo)
 
         fila_ruta = QHBoxLayout()
+        fila_ruta.setSpacing(6)
         self.base_dir = QLineEdit(valores.get("base_dir", str(Path.home() / "Documents" / "utp-class-downloader")))
         self.base_dir.setReadOnly(True)
-        self.base_dir.setFixedHeight(ALTO_CAMPO)
-        btn_ruta = QPushButton()
-        btn_ruta.setObjectName("cambiarRuta")
-        btn_ruta.setFixedSize(32, ALTO_CAMPO)
-        btn_ruta.setIcon(qta.icon("ph.folder-open", color=BLUE))
-        btn_ruta.setIconSize(QSize(16, 16))
+        btn_ruta = boton(tipo="icono", icono_ph="ph.folder-open", tip="Elegir carpeta")
         btn_ruta.clicked.connect(self.elegir_ruta)
         fila_ruta.addWidget(self.base_dir, stretch=1)
         fila_ruta.addWidget(btn_ruta)
 
-        fila_zoom = QHBoxLayout()
-        fila_zoom.setSpacing(6)
-        self.zoom_workers = QSpinBox()
-        self.zoom_workers.setRange(1, 8)
-        self.zoom_workers.setValue(valores.get("zoom_workers", 4))
-        self.zoom_workers.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.zoom_workers.setFixedHeight(ALTO_CAMPO)
-        btn_zoom_arriba = QPushButton()
-        btn_zoom_arriba.setObjectName("spinBtn")
-        btn_zoom_arriba.setFixedSize(28, ALTO_CAMPO)
-        btn_zoom_arriba.setIcon(qta.icon("ph.caret-up", color=TEXT_MAIN))
-        btn_zoom_arriba.setIconSize(QSize(14, 14))
-        btn_zoom_arriba.clicked.connect(self.zoom_workers.stepUp)
-        btn_zoom_abajo = QPushButton()
-        btn_zoom_abajo.setObjectName("spinBtn")
-        btn_zoom_abajo.setFixedSize(28, ALTO_CAMPO)
-        btn_zoom_abajo.setIcon(qta.icon("ph.caret-down", color=TEXT_MAIN))
-        btn_zoom_abajo.setIconSize(QSize(14, 14))
-        btn_zoom_abajo.clicked.connect(self.zoom_workers.stepDown)
-        fila_zoom.addWidget(self.zoom_workers, stretch=1)
-        fila_zoom.addWidget(btn_zoom_arriba)
-        fila_zoom.addWidget(btn_zoom_abajo)
+        self.zoom_workers = QComboBox()
+        self.zoom_workers.addItems([str(n) for n in range(1, 9)])
+        self.zoom_workers.setCurrentText(str(valores.get("zoom_workers", 4)))
 
-        form.addRow("UTP USER", self.utp_user)
-        form.addRow("UTP PASS", fila_pass)
-        form.addRow("BASE DIR", fila_ruta)
-        self.resumen_carpeta = QLabel()
-        self.resumen_carpeta.setProperty("muted", "true")
+        self.tema = QComboBox()
+        for clave, texto in OPCIONES_TEMA.items():
+            self.tema.addItem(texto, clave)
+        self.tema.setCurrentIndex(max(0, self.tema.findData(valores.get("tema", "sistema"))))
+
+        self.resumen_carpeta = etiqueta_secundaria()
+        form.addRow("Usuario", self.utp_user)
+        form.addRow("Contraseña", fila_pass)
+        form.addRow("Carpeta", fila_ruta)
         form.addRow("", self.resumen_carpeta)
-        self._actualizar_resumen_carpeta()
-        hint = QLabel("1-8 a la vez, para materiales y clases (default 4)")
-        hint.setProperty("muted", "true")
-        form.addRow("EN PARALELO", fila_zoom)
-        form.addRow("", hint)
-
+        form.addRow("En paralelo", self.zoom_workers)
+        form.addRow("", etiqueta_secundaria("1 a 8 descargas a la vez (recomendado 4)"))
+        form.addRow("Tema", self.tema)
         layout.addLayout(form)
+        self._actualizar_resumen_carpeta()
 
-        btn_guardar = QPushButton("Guardar Configuración")
-        btn_guardar.setObjectName("guardar")
-        btn_guardar.clicked.connect(self.guardar)
-        layout.addWidget(btn_guardar)
-
-    def _toggle_pass(self, visible: bool):
-        self.utp_pass.setEchoMode(QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password)
-        icono = "ph.eye-slash" if visible else "ph.eye"
-        self.btn_ojo.setIcon(qta.icon(icono, color=TEXT_MAIN))
+        pie = QHBoxLayout()
+        pie.addWidget(etiqueta_secundaria(f"Versión {VERSION}"))
+        pie.addStretch()
+        btn_guardar = boton("Guardar", "primario")
+        btn_guardar.clicked.connect(self.accept)
+        pie.addWidget(btn_guardar)
+        layout.addLayout(pie)
 
     def elegir_ruta(self):
         carpeta = QFileDialog.getExistingDirectory(self, "Elegir carpeta", self.base_dir.text())
@@ -169,15 +131,15 @@ class ConfiguracionDialog(QDialog):
         """Muestra qué hay en la carpeta elegida, para notar al tiro si es la equivocada."""
         resumen = resumir_carpeta(self.base_dir.text())
         if resumen is None:
-            texto, color = "La carpeta no existe", ORANGE
+            texto, color = "La carpeta no existe", C.aviso
         elif not resumen["periodos"]:
-            texto, color = "Sin descargas aquí (no hay carpetas de periodo como 2026-II)", ORANGE
+            texto, color = "Sin descargas aquí (no hay carpetas de periodo como 2026-II)", C.aviso
         else:
             texto = (
                 f"{resumen['archivos']} archivos · {resumen['videos']} videos · "
                 f"periodos {', '.join(resumen['periodos'])}"
             )
-            color = TEXT_MUTED
+            color = C.secundario
         self.resumen_carpeta.setText(texto)
         self.resumen_carpeta.setStyleSheet(f"color: {color};")
 
@@ -186,26 +148,50 @@ class ConfiguracionDialog(QDialog):
             "utp_user": self.utp_user.text(),
             "utp_pass": self.utp_pass.text(),
             "base_dir": self.base_dir.text(),
-            "zoom_workers": self.zoom_workers.value(),
+            "zoom_workers": int(self.zoom_workers.currentText()),
+            "tema": self.tema.currentData(),
         }
 
-    def guardar(self):
-        msg = QMessageBox(self)
-        msg.setIcon(QMessageBox.Icon.Information)
-        msg.setWindowTitle("Configuración")
-        msg.setText("Guardado")
-        espaciador = QSpacerItem(280, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-        msg_layout = msg.layout()
-        msg_layout.addItem(espaciador, msg_layout.rowCount(), 0, 1, msg_layout.columnCount())
 
-        etiqueta = msg.findChild(QLabel, "qt_msgbox_label")
-        if etiqueta:
-            etiqueta.setAlignment(Qt.AlignmentFlag.AlignCenter)
+class DialogoCarga(QDialog):
+    """Tarjeta de espera centrada sobre la ventana (sin marco) mientras dura un paso largo."""
 
-        msg.adjustSize()
-        rect_msg = msg.frameGeometry()
-        rect_msg.moveCenter(self.frameGeometry().center())
-        msg.move(rect_msg.topLeft())
+    def __init__(self, parent: QWidget):
+        super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setModal(True)
+        self.setFixedWidth(380)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        tarjeta = QFrame()
+        tarjeta.setObjectName("panel")
+        interior = QVBoxLayout(tarjeta)
+        interior.setContentsMargins(24, 22, 24, 22)
+        interior.setSpacing(12)
+        self.titulo = QLabel()
+        self.titulo.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        self.titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detalle = etiqueta_secundaria()
+        self.detalle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detalle.setWordWrap(True)
+        barra = QProgressBar()
+        barra.setRange(0, 0)  # indeterminada
+        barra.setFixedHeight(8)
+        barra.setTextVisible(False)
+        interior.addWidget(self.titulo)
+        interior.addWidget(self.detalle)
+        interior.addWidget(barra)
+        layout.addWidget(tarjeta)
 
-        msg.exec()
-        self.accept()
+    def mostrar(self, titulo: str, detalle: str = ""):
+        self.titulo.setText(titulo)
+        self.detalle.setText(detalle)
+        self.adjustSize()
+        padre = self.parentWidget()
+        if padre is not None:
+            geo = self.frameGeometry()
+            geo.moveCenter(padre.frameGeometry().center())
+            self.move(geo.topLeft())
+        self.show()
+
+    def reject(self):
+        """Esc no la cierra: se cierra sola cuando termina el paso."""

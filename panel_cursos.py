@@ -1,7 +1,6 @@
 """Pestaña Cursos: filtro por periodo, estado, tabla de cursos y selección múltiple."""
 
-import qtawesome as qta
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -10,7 +9,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QProgressBar,
-    QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -18,7 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 import scrape
-from estilos import GREEN, ORANGE, TEXT_MAIN, TEXT_MUTED
+from comun import boton, etiqueta_secundaria, reiniciar_combo
+from estilos import C
 
 
 class PanelCursos(QFrame):
@@ -36,22 +35,20 @@ class PanelCursos(QFrame):
         self._widgets_fila: list = []
         self._modo_seleccion = False
 
-        self.setObjectName("resultadosPanel")
+        self.setObjectName("panel")
         panel_layout = QVBoxLayout(self)
         panel_layout.setContentsMargins(14, 12, 14, 8)
         panel_layout.setSpacing(10)
 
         fila = QHBoxLayout()
-        label_periodo = QLabel("Periodo")
-        label_periodo.setProperty("muted", "true")
+        label_periodo = etiqueta_secundaria("Periodo")
         self.filtro_periodo = QComboBox()
         self.filtro_periodo.addItem("Todos")
         self.filtro_periodo.currentTextChanged.connect(lambda _: self.repintar())
         fila.addWidget(label_periodo)
         fila.addWidget(self.filtro_periodo)
         fila.addSpacing(12)
-        self.label_estado = QLabel("")
-        self.label_estado.setProperty("muted", "true")
+        self.label_estado = etiqueta_secundaria()
         fila.addWidget(self.label_estado)
         fila.addStretch()
         self.progreso_bar = QProgressBar()
@@ -59,10 +56,10 @@ class PanelCursos(QFrame):
         self.progreso_bar.setFixedHeight(18)
         self.progreso_bar.setVisible(False)
         fila.addWidget(self.progreso_bar)
-        self.btn_seleccionar = QPushButton("Seleccionar")
-        self.btn_seleccionar.setObjectName("seleccionar")
+        self.btn_seleccionar = boton(
+            "Seleccionar", "toggle", tip="Marcar materiales/clases de varios cursos y bajarlos juntos"
+        )
         self.btn_seleccionar.setCheckable(True)
-        self.btn_seleccionar.setToolTip("Marcar materiales/clases de varios cursos y bajarlos juntos")
         self.btn_seleccionar.toggled.connect(self._toggle_modo_seleccion)
         fila.addWidget(self.btn_seleccionar)
 
@@ -90,10 +87,7 @@ class PanelCursos(QFrame):
         self.btn_seleccionar.blockSignals(False)
         self._modo_seleccion = False
         self.seleccion_cambiada.emit(False)
-        self.filtro_periodo.blockSignals(True)
-        self.filtro_periodo.clear()
-        self.filtro_periodo.addItem("Todos")
-        self.filtro_periodo.blockSignals(False)
+        reiniciar_combo(self.filtro_periodo)
 
     def visibles(self) -> list[dict]:
         periodo = self.filtro_periodo.currentText()
@@ -124,7 +118,7 @@ class PanelCursos(QFrame):
         nombre_curso = c["nombre"]
         item = QTreeWidgetItem([nombre_curso, c["periodo"], "", "", ""])
         item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
-        item.setForeground(1, QColor(TEXT_MUTED))
+        item.setForeground(1, QColor(C.secundario))
         self.arbol.addTopLevelItem(item)
 
         disco = c.get("disco")
@@ -145,13 +139,13 @@ class PanelCursos(QFrame):
     ) -> QWidget:
         """Celda 'descargados / total'. Verde = nada más por bajar; ámbar = faltan; gris = sin datos."""
         if total == 0:
-            texto, color, tip = "—", TEXT_MUTED, f"Sin {que}"
+            texto, color, tip = "—", C.secundario, f"Sin {que}"
         elif ok is None:
-            texto, color, tip = str(total), TEXT_MAIN, f"{total} {que} en el portal"
+            texto, color, tip = str(total), C.texto, f"{total} {que} en el portal"
         else:
             faltan = total - ok - no_disp
             texto = f"{ok} / {total}"
-            color = GREEN if faltan == 0 else ORANGE
+            color = C.exito if faltan == 0 else C.aviso
             tip = f"{ok} descargados" + (f", faltan {faltan}" if faltan else "")
             if no_disp:
                 tip += f"\n{no_disp} ya no están disponibles en Zoom"
@@ -199,11 +193,7 @@ class PanelCursos(QFrame):
         ]
         for texto, que, icono, total, faltan in botones:
             completo = bool(total) and faltan == 0
-            btn = QPushButton(f"{texto}  ✓" if completo else texto)
-            btn.setObjectName("accionFila")
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setIcon(qta.icon(icono, color=TEXT_MUTED if completo or not total else TEXT_MAIN))
-            btn.setIconSize(QSize(14, 14))
+            btn = boton(f"{texto}  ✓" if completo else texto, icono_ph=icono, tam=14)
             btn.setFixedWidth(120)
             btn.clicked.connect(lambda _=False, q=que: self.pide_descarga.emit(q, [scrape.clave_curso(c)]))
             if not total:

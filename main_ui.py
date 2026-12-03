@@ -1,45 +1,41 @@
-import sys
 import logging
+import sys
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-if sys.platform == "win32":
+if sys.platform == "win32" and sys.stdout is not None:  # en el .exe sin consola no hay stdout
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
-    QMainWindow,
-    QWidget,
-    QVBoxLayout,
     QHBoxLayout,
-    QPushButton,
     QLabel,
+    QMainWindow,
     QMessageBox,
     QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QFont
-import qtawesome as qta
 
-import scrape
+import actualizador
 import descargar_materiales
 import descargar_zoom
-import migrar_carpetas
-from comun import fecha_corta, ordenar_periodos
+import scrape
+from comun import boton, fecha_corta, ordenar_periodos, refrescar_iconos, reiniciar_combo
 from configuracion import cargar_config, guardar_config
-from dialogos import ConfiguracionDialog, LogsWindow
-from estilos import BLUE, GREEN, ORANGE, STYLE, TEXT_MAIN, estilo_flecha_combo
+from dialogos import ConfiguracionDialog, DialogoCarga, LogsWindow
+from estilos import aplicar_tema
 from panel_cursos import PanelCursos
 from panel_tareas import PanelTareas
+from rutas import CACHE_PATH, DATOS, EMPAQUETADA, LOGS_DIR, SESION_DIR
 from trabajos import ChromiumWorker, Trabajo
-
-SESION_DIR = str(Path(__file__).parent / "sesion")
-CACHE_PATH = Path(__file__).parent / "cache" / "listado.json"  # último listado (se muestra al abrir)
+from version import VERSION
 
 # log persistente en logs/app.log (rota a 1 MB, guarda 3 copias)
-LOGS_DIR = Path(__file__).parent / "logs"
 LOGS_DIR.mkdir(exist_ok=True)
 _handler = RotatingFileHandler(LOGS_DIR / "app.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
 _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
@@ -56,82 +52,63 @@ class VentanaPrincipal(QMainWindow):
         self.resize(1500, 750)
 
         self.config = cargar_config()
+        self.carga = DialogoCarga(self)
 
         central = QWidget()
         root = QVBoxLayout(central)
         root.setContentsMargins(20, 16, 20, 20)
         root.setSpacing(16)
 
-        # ── header ──
+        # ── cabecera: título · actualización · configuración ──
         header = QHBoxLayout()
         titulo = QLabel("UTP CLASS DOWNLOADER")
         titulo.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         header.addWidget(titulo)
         header.addStretch()
-        btn_gear = QPushButton()
-        btn_gear.setObjectName("gear")
-        btn_gear.setFixedSize(34, 34)
-        btn_gear.setIcon(qta.icon("ph.gear", color=TEXT_MAIN))
-        btn_gear.setIconSize(QSize(18, 18))
-        btn_gear.setToolTip("Configuración")
+        self.btn_actualizar = boton("Actualizar", "primario", "ph.arrow-circle-up")
+        self.btn_actualizar.clicked.connect(lambda: self._ofrecer_actualizacion(self._actualizacion))
+        self.btn_actualizar.setVisible(False)
+        header.addWidget(self.btn_actualizar)
+        btn_buscar = boton(tipo="icono", icono_ph="ph.arrows-clockwise", tip="Buscar actualizaciones")
+        btn_buscar.clicked.connect(lambda: self.buscar_actualizacion(manual=True))
+        header.addWidget(btn_buscar)
+        btn_gear = boton(tipo="icono", icono_ph="ph.gear", tip="Configuración", tam=18)
         btn_gear.clicked.connect(self.abrir_configuracion)
         header.addWidget(btn_gear)
         root.addLayout(header)
 
-        # ── barra de herramientas: Iniciar + Descargar + Logs ──
+        # ── barra: Iniciar · descargas masivas · Detener · seleccionados · logs ──
         toolbar = QHBoxLayout()
         toolbar.setSpacing(12)
-
-        self.btn_iniciar = QPushButton("Iniciar")
-        self.btn_iniciar.setObjectName("iniciar")
+        self.btn_iniciar = boton("Iniciar", "primario", tip="Actualiza cursos, materiales y tareas")
+        self.btn_iniciar.setMinimumWidth(120)
         self.btn_iniciar.clicked.connect(self.iniciar)
         toolbar.addWidget(self.btn_iniciar)
-
         toolbar.addStretch()
 
-        self.btn_descargar_materiales = QPushButton("Todos los materiales")
-        self.btn_descargar_materiales.setObjectName("accion")
-        self.btn_descargar_materiales.setIcon(qta.icon("ph.download-simple", color=TEXT_MAIN))
-        self.btn_descargar_materiales.setIconSize(QSize(16, 16))
+        self.btn_descargar_materiales = boton("Todos los materiales", icono_ph="ph.download-simple")
         self.btn_descargar_materiales.clicked.connect(lambda: self.descargar("materiales"))
-        self.btn_descargar_materiales.setVisible(False)
-        toolbar.addWidget(self.btn_descargar_materiales)
-
-        self.btn_descargar_zoom = QPushButton("Todas las clases")
-        self.btn_descargar_zoom.setObjectName("accion")
-        self.btn_descargar_zoom.setIcon(qta.icon("ph.download-simple", color=TEXT_MAIN))
-        self.btn_descargar_zoom.setIconSize(QSize(16, 16))
+        self.btn_descargar_zoom = boton("Todas las clases", icono_ph="ph.download-simple")
         self.btn_descargar_zoom.clicked.connect(lambda: self.descargar("clases"))
-        self.btn_descargar_zoom.setVisible(False)
-        toolbar.addWidget(self.btn_descargar_zoom)
-
-        self.btn_detener = QPushButton("Detener")
-        self.btn_detener.setObjectName("accion")
-        self.btn_detener.setIcon(qta.icon("ph.stop-circle", color=TEXT_MAIN))
-        self.btn_detener.setIconSize(QSize(16, 16))
-        self.btn_detener.setToolTip("Para la descarga; lo que falte queda pendiente para la próxima")
+        self.btn_detener = boton(
+            "Detener", icono_ph="ph.stop-circle", tip="Para la descarga; lo que falte queda pendiente para la próxima"
+        )
         self.btn_detener.clicked.connect(self.detener)
-        self.btn_detener.setVisible(False)
-        toolbar.addWidget(self.btn_detener)
-
-        self.btn_descargar_seleccionados = QPushButton("Descargar Seleccionados")
-        self.btn_descargar_seleccionados.setObjectName("seleccionados")
-        self.btn_descargar_seleccionados.setIcon(qta.icon("ph.download-simple", color="white"))
-        self.btn_descargar_seleccionados.setIconSize(QSize(16, 16))
+        self.btn_descargar_seleccionados = boton("Descargar seleccionados", "primario", "ph.download-simple")
         self.btn_descargar_seleccionados.clicked.connect(self.descargar_seleccionados)
-        self.btn_descargar_seleccionados.setVisible(False)
-        toolbar.addWidget(self.btn_descargar_seleccionados)
+        for btn in (
+            self.btn_descargar_materiales,
+            self.btn_descargar_zoom,
+            self.btn_detener,
+            self.btn_descargar_seleccionados,
+        ):
+            btn.setVisible(False)
+            toolbar.addWidget(btn)
 
         self.logs_window = LogsWindow(self)
-        btn_terminal = QPushButton()
-        btn_terminal.setObjectName("terminal")
-        btn_terminal.setFixedSize(34, 34)
-        btn_terminal.setIcon(qta.icon("ph.terminal", color=TEXT_MAIN))
-        btn_terminal.setIconSize(QSize(18, 18))
-        btn_terminal.setToolTip("Ver logs")
+        btn_terminal = boton(tipo="icono", icono_ph="ph.terminal", tip="Ver logs", tam=18)
         btn_terminal.clicked.connect(self._abrir_logs)
         toolbar.addWidget(btn_terminal)
-
         root.addLayout(toolbar)
 
         # ── pestañas: Cursos / Tareas ──
@@ -145,15 +122,19 @@ class VentanaPrincipal(QMainWindow):
         self.tabs.addTab(self.panel_cursos, "Cursos")
         self.tabs.addTab(self.panel_tareas, "Tareas")
         root.addWidget(self.tabs, stretch=1)
-
         self.setCentralWidget(central)
-        self.setStyleSheet(STYLE + estilo_flecha_combo(LOGS_DIR))
 
         self.worker = None
+        self._trabajo_actualizacion = None
+        self._actualizacion = None  # info de la versión nueva, si la hay
         self._todos_cursos = []
+        self._previos = []
         self._cola_seleccionados = []
         self._fecha_listado = ""  # ISO del último listado mostrado (caché o recién hecho)
         self._unidad_progreso = "cursos"
+
+        self.aplicar_tema()
+        QGuiApplication.styleHints().colorSchemeChanged.connect(lambda _: self._tema_del_sistema_cambio())
 
         # lo último que se listó aparece al instante; el refresco llega en segundo plano
         cache = scrape.cargar_cache(CACHE_PATH)
@@ -161,6 +142,86 @@ class VentanaPrincipal(QMainWindow):
             self._fecha_listado, cursos = cache
             self._mostrar_cursos(cursos)
         self._preparar_chromium()
+        self.buscar_actualizacion(manual=False)
+
+    # ───────────────────────── tema ─────────────────────────
+
+    def aplicar_tema(self):
+        aplicar_tema(QApplication.instance(), self.config["tema"], DATOS / "recursos")
+        refrescar_iconos(self)
+        refrescar_iconos(self.carga)
+        if self._todos_cursos:  # colores de celdas y filas se fijan al pintar
+            self.panel_cursos.repintar()
+            self.panel_tareas.pintar()
+
+    def _tema_del_sistema_cambio(self):
+        if self.config["tema"] == "sistema":
+            self.aplicar_tema()
+
+    # ───────────────────────── actualizaciones ─────────────────────────
+
+    def buscar_actualizacion(self, manual: bool):
+        """Consulta GitHub en segundo plano. Al abrir la app es silenciosa (sin red no molesta)."""
+        if self._trabajo_actualizacion is not None and self._trabajo_actualizacion.isRunning():
+            return
+
+        def consultar(_log, _prog, _curso, _cancelar):
+            try:
+                return {"info": actualizador.buscar_actualizacion()}
+            except Exception as e:  # sin red, GitHub caído, límite de la API...
+                logger.warning("No se pudo buscar actualizaciones: %s", e)
+                return {"error": str(e)}
+
+        self._trabajo_actualizacion = Trabajo(consultar)
+        self._trabajo_actualizacion.terminado.connect(lambda r: self._actualizacion_consultada(r or {}, manual))
+        self._trabajo_actualizacion.start()
+
+    def _actualizacion_consultada(self, resultado: dict, manual: bool):
+        info = resultado.get("info")
+        if info:
+            self._actualizacion = info
+            self.btn_actualizar.setText(f"Actualizar a v{info['version']}")
+            self.btn_actualizar.setVisible(True)
+            self._log("OK", f"Hay una versión nueva: v{info['version']} (tienes v{VERSION})")
+            if manual:
+                self._ofrecer_actualizacion(info)
+        elif manual and "error" in resultado:
+            QMessageBox.warning(self, "Actualizaciones", "No se pudo consultar GitHub. Revisa tu conexión.")
+        elif manual:
+            QMessageBox.information(self, "Actualizaciones", f"Ya tienes la última versión (v{VERSION}).")
+
+    def _ofrecer_actualizacion(self, info: dict | None):
+        if not info:
+            return
+        if not EMPAQUETADA:  # corriendo desde el código: se actualiza con git, no con el instalador
+            QDesktopServices.openUrl(QUrl(info["pagina"]))
+            return
+        if self.worker is not None and self.worker.isRunning():
+            QMessageBox.information(self, "Actualizar", "Espera a que termine lo que está en curso.")
+            return
+        respuesta = QMessageBox.question(
+            self,
+            "Actualizar",
+            f"Se instalará la versión {info['version']}.\nLa app se cerrará y volverá a abrirse sola.",
+        )
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+        self.carga.mostrar("Descargando actualización", f"Versión {info['version']}")
+        self._lanzar(
+            lambda _log, prog, _curso, cancelar: actualizador.descargar_instalador(info, prog, cancelar),
+            self._instalador_listo,
+            "MB",
+        )
+
+    def _instalador_listo(self, ruta):
+        self._set_ocupado(False)
+        self.carga.hide()
+        if ruta is None:
+            QMessageBox.warning(self, "Actualizar", "No se pudo descargar la actualización. Revisa los logs.")
+            return
+        logger.info("Instalando actualización desde %s", ruta)
+        actualizador.ejecutar_instalador(ruta)
+        QApplication.quit()
 
     # ───────────────────────── flujo general ─────────────────────────
 
@@ -172,8 +233,17 @@ class VentanaPrincipal(QMainWindow):
         self.chromium_worker.log.connect(self._log)
         self.chromium_worker.terminado.connect(self._chromium_listo)
         self.chromium_worker.start()
+        # si ya está instalado tarda ~1 s; la ventana de espera solo aparece si de verdad está descargando
+        QTimer.singleShot(1500, self._avisar_descarga_chromium)
+
+    def _avisar_descarga_chromium(self):
+        if self.chromium_worker.isRunning():
+            self.carga.mostrar(
+                "Preparando el navegador interno", "Solo la primera vez: descarga unos 190 MB. No cierres la app."
+            )
 
     def _chromium_listo(self, exito: bool):
+        self.carga.hide()
         self.btn_iniciar.setEnabled(True)
         if not exito:
             self.panel_cursos.label_estado.setText("Chromium no disponible — revisa los logs")
@@ -200,8 +270,9 @@ class VentanaPrincipal(QMainWindow):
             self.panel_cursos.label_estado.setText("Cerrando...")
             if not self.worker.wait(20000):  # una grabación de Zoom a medio guardar puede tardar
                 logger.warning("Se cerró la app sin que el trabajo en curso terminara")
-        if getattr(self, "chromium_worker", None) is not None:
-            self.chromium_worker.wait(5000)
+        for hilo in (getattr(self, "chromium_worker", None), self._trabajo_actualizacion):
+            if hilo is not None:
+                hilo.wait(5000)
         evento.accept()
 
     def _abrir_logs(self):
@@ -214,7 +285,8 @@ class VentanaPrincipal(QMainWindow):
         if dialogo.exec():
             self.config = dialogo.obtener_valores()
             guardar_config(self.config)
-            self._log("OK", BLUE, "Configuración guardada")
+            self.aplicar_tema()
+            self._log("OK", "Configuración guardada")
             if self._todos_cursos:
                 self.detectar_descargas()
 
@@ -247,11 +319,7 @@ class VentanaPrincipal(QMainWindow):
         self._todos_cursos = []
         self.panel_cursos.limpiar()
         self.panel_tareas.arbol.clear()
-        combo = self.panel_tareas.filtro_periodo
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("Todos")
-        combo.blockSignals(False)
+        reiniciar_combo(self.panel_tareas.filtro_periodo)
 
     def _mostrar_cursos(self, cursos: list[dict]):
         """Pinta un listado completo (de la caché o recién traído) y recalcula disco y tareas."""
@@ -276,7 +344,8 @@ class VentanaPrincipal(QMainWindow):
         self, fn, al_terminar, unidad: str, con_credenciales: bool = False, en_vivo=None, cancelable: bool = False
     ):
         """Arranca un Trabajo en segundo plano con log y progreso conectados.
-        cancelable=True muestra el botón Detener mientras corre (descargas; el listado tarda ~3 s)."""
+        cancelable=True muestra el botón Detener mientras corre (descargas; el listado tarda ~3 s).
+        Si la ventana de espera está abierta, se cierra con el primer avance o al terminar."""
         # el Trabajo anterior emite 'terminado' justo antes de salir de run(): se espera a que el hilo
         # termine de verdad, si no Qt aborta con "QThread: Destroyed while thread is still running"
         if self.worker is not None:
@@ -291,6 +360,7 @@ class VentanaPrincipal(QMainWindow):
         self.worker.progreso.connect(self._actualizar_progreso)
         if en_vivo:
             self.worker.curso.connect(en_vivo)
+        self.worker.terminado.connect(lambda _r: self.carga.hide())
         self.worker.terminado.connect(al_terminar)
         self.worker.start()
 
@@ -301,6 +371,8 @@ class VentanaPrincipal(QMainWindow):
         self._reiniciar_vista()
         self.panel_tareas.label_resumen.setText("Actualizando...")
         self.panel_cursos.label_estado.setText("Actualizando...")
+        if not scrape.token_vigente(SESION_DIR):
+            self.carga.mostrar("Conectando con la UTP", "Iniciando sesión en el portal. Puede tardar unos segundos.")
         self._lanzar(
             lambda log, prog, curso, _cancelar: scrape.listar_todo(SESION_DIR, log, prog, curso, previos=previos),
             self._login_terminado,
@@ -333,6 +405,7 @@ class VentanaPrincipal(QMainWindow):
                 cancelable=True,
             )
         else:
+            self.carga.mostrar("Preparando las clases", "Comprobando la sesión de Zoom...")
             self._lanzar(
                 lambda log, prog, _curso, cancelar: descargar_zoom.descargar_zoom(
                     SESION_DIR, base_dir, cursos, paralelo, log, prog, cancelar
@@ -350,7 +423,7 @@ class VentanaPrincipal(QMainWindow):
             self._cola_seleccionados = []
             self.btn_detener.setEnabled(False)
             self.panel_cursos.label_estado.setText("Deteniendo...")
-            self._log("WARN", ORANGE, "Detención pedida por el usuario")
+            self._log("WARN", "Detención pedida por el usuario")
 
     # ───────────────────────── disco ─────────────────────────
 
@@ -358,20 +431,14 @@ class VentanaPrincipal(QMainWindow):
         base_dir = self.config["base_dir"]
         if not Path(base_dir).expanduser().is_dir():
             self.panel_cursos.label_estado.setText("No encuentro la carpeta de descargas — elígela en ⚙")
-            self._log("WARN", ORANGE, f"Carpeta de descargas no existe: {base_dir}")
+            self._log("WARN", f"Carpeta de descargas no existe: {base_dir}")
             return
-
-        # descargas hechas con el esquema viejo (archivos/S05_..., videos/): se pasan a Semana NN/
-        # una sola vez; necesita el listado para ubicar cada grabación en su semana
-        # no durante un listado: sin el listado completo una grabación caería en la semana equivocada
-        if self._todos_cursos and not self.panel_cursos.ocupado and migrar_carpetas.hay_esquema_viejo(base_dir):
-            migrar_carpetas.migrar(base_dir, self._todos_cursos, log=self._log)
 
         for c in self._todos_cursos:
             c["disco"] = scrape.estado_en_disco(base_dir, c)
         self.panel_cursos.repintar()
         self._actualizar_resumen_cursos()
-        self._log("OK", BLUE, "Detección de archivos en disco completa")
+        self._log("OK", "Detección de archivos en disco completa")
 
     def _actualizar_resumen_cursos(self):
         visibles = self.panel_cursos.visibles()
@@ -428,6 +495,10 @@ class VentanaPrincipal(QMainWindow):
             )
 
     def _actualizar_progreso(self, actual: int, total: int):
+        if self._unidad_progreso == "MB":  # descarga de la actualización: el avance va en la ventana de espera
+            self.carga.detalle.setText(f"{actual / 1e6:.0f} de {total / 1e6:.0f} MB")
+            return
+        self.carga.hide()
         self.panel_cursos.progreso_bar.setVisible(True)
         self.panel_cursos.progreso_bar.setMaximum(total)
         self.panel_cursos.progreso_bar.setValue(actual)
@@ -436,6 +507,7 @@ class VentanaPrincipal(QMainWindow):
     # ───────────────────────── listado ─────────────────────────
 
     def _agregar_curso(self, c: dict):
+        self.carga.hide()
         if not (c["materiales"] or c["videos"] or c["tareas"]):
             return  # cursos vacíos (ej. "Inducción", periodo 9999) solo meten ruido
         self._todos_cursos.append(c)
@@ -480,15 +552,20 @@ class VentanaPrincipal(QMainWindow):
             )
         nuevas = sum(scrape.es_nueva(t) for c in cursos for t in c["tareas"])
         if nuevas:
-            self._log("SUCCESS", GREEN, f"{nuevas} tarea(s) nueva(s) desde el último listado")
+            self._log("SUCCESS", f"{nuevas} tarea(s) nueva(s) desde el último listado")
 
-    def _log(self, nivel: str, color: str, mensaje: str):
-        self.logs_window.agregar(nivel, color, mensaje)
+    def _log(self, nivel: str, mensaje: str):
+        self.logs_window.agregar(nivel, mensaje)
         logger.log(logging.WARNING if nivel == "WARN" else logging.INFO, "%s | %s", nivel, mensaje)
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app.setApplicationName("UTP Class Downloader")
+    app.setApplicationVersion(VERSION)
+    icono_app = Path(__file__).parent / "recursos" / "icono.ico"
+    if icono_app.exists():
+        app.setWindowIcon(QIcon(str(icono_app)))
     ventana = VentanaPrincipal()
     ventana.show()
     sys.exit(app.exec())
