@@ -147,7 +147,7 @@ class VentanaPrincipal(QMainWindow):
     # ───────────────────────── tema ─────────────────────────
 
     def aplicar_tema(self):
-        aplicar_tema(QApplication.instance(), self.config["tema"], DATOS / "recursos")
+        aplicar_tema(QApplication.instance(), self.config["tema"], DATOS / "cache")
         refrescar_iconos(self)
         refrescar_iconos(self.carga)
         if self._todos_cursos:  # colores de celdas y filas se fijan al pintar

@@ -69,9 +69,9 @@ class Trabajo(QThread):
             auth.UTP_PASS = self.utp_pass
         try:
             resultado = self.fn(
-                lambda n, m: self.log.emit(n, m),
-                lambda a, t: self.progreso.emit(a, t),
-                lambda curso: self.curso.emit(curso),
+                self.log.emit,
+                self.progreso.emit,
+                self.curso.emit,
                 self.cancelar,
             )
             self.terminado.emit(resultado)

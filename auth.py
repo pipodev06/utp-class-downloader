@@ -7,6 +7,7 @@ import os
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from rutas import ENV_PATH
@@ -70,7 +71,7 @@ def login(page):
             "input[type='text'], input[type='email'], input[id='username']",
             timeout=10000,
         )
-    except Exception:
+    except PlaywrightError:
         raise RuntimeError("No se encontró formulario de login — ¿el portal cambió su URL?")
 
     # usuario
@@ -84,7 +85,7 @@ def login(page):
         raise RuntimeError(f"El login llevó a un sitio inesperado ({urlparse(page.url).hostname})")
     try:
         page.fill("input[type='password']", UTP_PASS)
-    except Exception:
+    except PlaywrightError:
         raise RuntimeError("No se encontró campo de contraseña en el formulario de login")
 
     # submit
