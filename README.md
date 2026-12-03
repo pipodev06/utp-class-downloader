@@ -28,22 +28,33 @@ Aplicación de escritorio para estudiantes de la UTP: descarga en lote los mater
 |---|---|
 | Lenguaje | Python |
 | Interfaz | PySide6 |
-| Navegador automatizado | Playwright (Chromium) |
+| Navegador automatizado | Playwright (Chromium, en segundo plano) |
+| Instalador | PyInstaller + Inno Setup, publicado con GitHub Actions |
 
 ## Instalación
 
-Sin instalar nada: descarga `utp-class-downloader.exe` desde [Releases](#releases) (Windows 10/11). Desde el código necesitas Python 3.10+ (probado solo en Windows; en macOS y Linux debería funcionar, pero no se ha probado).
+Descarga `UTP-Class-Downloader-Setup-X.Y.Z.exe` desde [Releases](https://github.com/pipodev06/utp-class-downloader/releases) y ejecútalo (Windows 10/11, 64 bits). Se instala en tu usuario, sin permisos de administrador. La primera vez la app descarga su navegador interno (~190 MB).
+
+> [!NOTE]
+> El instalador no está firmado: Windows SmartScreen puede avisar la primera vez. Pulsa **Más información → Ejecutar de todos modos**.
+
+1. En **⚙ Configuración**, escribe tu usuario y contraseña UTP y elige la carpeta de descargas, cuántas descargas en paralelo (1 a 8) y el tema (claro, oscuro o igual que Windows).
+2. Pulsa **Iniciar**. El inicio de sesión corre en segundo plano, sin abrir el navegador; solo si el portal pide algo extra se abre una ventana para completarlo.
+
+### Actualizaciones
+
+La app revisa GitHub al abrirse: si hay una versión nueva aparece el botón **Actualizar a vX.Y.Z** (también puedes buscarla con ⟳). Descarga el instalador, comprueba su huella SHA-256, se instala en silencio y vuelve a abrirse.
+
+### Desde el código
+
+Necesitas Python 3.10+ (probado solo en Windows).
 
 ```bash
 git clone https://github.com/pipodev06/utp-class-downloader.git && cd utp-class-downloader
-python -m venv venv
-venv\Scripts\pip install -r requirements.txt       # Linux/macOS: venv/bin/pip
-venv\Scripts\playwright install chromium            # Linux/macOS: venv/bin/playwright
-venv\Scripts\python main_ui.py                      # Linux/macOS: venv/bin/python
+py -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python main_ui.py
 ```
-
-1. En **⚙ Configuración**, elige la carpeta de descargas y cuántas grabaciones bajar en paralelo (1 a 8).
-2. Pulsa **Iniciar**.
 
 ## Configuración
 
@@ -52,7 +63,9 @@ venv\Scripts\python main_ui.py                      # Linux/macOS: venv/bin/pyth
 | `UTP_USER` | Tu usuario del portal UTP (código de alumno) |
 | `UTP_PASS` | Tu contraseña del portal UTP |
 
-Son opcionales: puedes copiar `.env.example` a `.env`, o escribirlas en **⚙ Configuración** (ahí solo quedan en memoria). `config.json` guarda la carpeta y el paralelismo, nunca la contraseña. La app solo se conecta al portal de la UTP y a Zoom.
+Son opcionales: puedes escribirlas en **⚙ Configuración** (ahí solo quedan en memoria) o ponerlas en un `.env` (copia `.env.example`). `config.json` guarda la carpeta, el paralelismo y el tema, nunca la contraseña. La app solo se conecta al portal de la UTP, a Zoom y a GitHub (para buscar actualizaciones).
+
+En la app instalada, la configuración, la sesión, los logs y el `.env` van en `%LOCALAPPDATA%\UTP Class Downloader`. Desde el código quedan en la carpeta del proyecto.
 
 > [!WARNING]
 > - Zoom borra las grabaciones a los pocos meses: descarga las del ciclo en curso antes de que termine.
@@ -60,7 +73,7 @@ Son opcionales: puedes copiar `.env.example` a `.env`, o escribirlas en **⚙ Co
 
 ## Releases
 
-Descarga `utp-class-downloader.exe` desde [Releases](https://github.com/pipodev06/utp-class-downloader/releases) y ábrelo. La primera vez instala Chromium sola (~190 MB, necesita internet). Las versiones siguen `vMAYOR.MENOR.PARCHE`.
+Las versiones siguen `vMAYOR.MENOR.PARCHE` y se publican solas: al subir un tag `vX.Y.Z` (igual a `version.py`), GitHub Actions verifica el código, arma el instalador con PyInstaller + Inno Setup y lo publica junto a su `.sha256`. Para armarlo en local: `.venv\Scripts\python scripts\construir.py` (requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
 
 ## Licencia
 

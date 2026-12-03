@@ -63,7 +63,7 @@ def login(page):
         return False
 
     if not UTP_USER or not UTP_PASS:
-        raise RuntimeError("UTP_USER y UTP_PASS deben estar en .env — configúralos en ⚙️ Settings")
+        raise RuntimeError("Falta tu usuario o contraseña UTP (escríbelos en ⚙ Configuración)")
 
     # Keycloak / formulario estándar
     try:

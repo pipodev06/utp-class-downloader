@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import requests
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 import auth
@@ -114,18 +115,22 @@ def _capturar_token(sesion_dir: str, log, visible: bool) -> dict:
 
             page.on("request", on_request)
             log("INFO", "Iniciando sesión en el portal...")
-            auth.navegar(page, f"{BASE_URL}/student/courses")
+            try:
+                auth.navegar(page, f"{BASE_URL}/student/courses")
+            except RuntimeError as e:
+                if not visible:
+                    raise
+                # sin credenciales (o formulario distinto): la persona inicia sesión en la ventana
+                log("WARN", f"{e} — completa el inicio de sesión en la ventana del navegador")
             # visible: tiempo para que la persona complete lo que pida el portal
             for intento in range(240 if visible else 30):
                 if capturado.get("token"):
                     break
-                if intento == 4:
+                if intento == 4 and not auth.necesita_login(page):  # no recargar mientras alguien escribe
                     page.reload()
                 page.wait_for_timeout(500)
-        except RuntimeError:
-            if visible:
-                raise
-            log("WARN", "El formulario de login no respondió como se esperaba")
+        except (RuntimeError, PlaywrightError) as e:  # p. ej. la persona cerró la ventana
+            log("WARN", str(e).splitlines()[0])
         finally:
             context.close()
     return capturado
